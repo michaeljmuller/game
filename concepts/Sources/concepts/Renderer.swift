@@ -14,6 +14,7 @@ struct Uniforms {
     var zenith = SIMD4<Float>(), horizon = SIMD4<Float>(), groundTint = SIMD4<Float>()
     var width: UInt32 = 0, height: UInt32 = 0, sampleBase: UInt32 = 0, sampleCount: UInt32 = 0
     var exposure: Float = 1, peak: Float = 1, bloom: Float = 0.1, aurora: Float = 1
+    var contrast: Float = 0.38, day: Float = 0, pad0: Float = 0, pad1: Float = 0
 }
 struct InstanceData { var indexBase: UInt32, vertexBase: UInt32, shade: Float, angle: Float }
 struct Placement { var mesh: Int, pos: V3, angle: Float = 0, scale: Float = 1, shade: Float = 0.5, mask: UInt32 = 1 }
@@ -30,7 +31,7 @@ final class Renderer {
         guard let d = MTLCreateSystemDefaultDevice(), d.supportsRaytracing, let q = d.makeCommandQueue() else { fail("This tool needs a Mac with Metal ray tracing.") }
         dev = d; queue = q
         do {
-            let url = Bundle.module.url(forResource: "aurora", withExtension: "metal", subdirectory: "Shaders")!
+            let url = Bundle.module.url(forResource: "scene", withExtension: "metal", subdirectory: "Shaders")!
             let lib = try dev.makeLibrary(source: String(contentsOf: url, encoding: .utf8), options: nil)
             for n in ["bakeSky", "trace", "resolve", "grade"] { pipes[n] = try dev.makeComputePipelineState(function: lib.makeFunction(name: n)!) }
         } catch { fail("Shader error: \(error)") }
@@ -106,8 +107,11 @@ final class Renderer {
         var u = base; u.width = UInt32(w); u.height = UInt32(h); u.right.w = Float(w) / Float(h)
         let size = MemoryLayout<Uniforms>.stride
         let sky = texture(8192, 2048, .rgba16Float, mips: true)
+        for strip in stride(from: 0, to: 2048, by: 256) {
+            u.sampleBase = UInt32(strip)
+            run { cb in compute(cb, "bakeSky", 8192, 256) { $0.setTexture(sky, index: 0); $0.setBytes(&u, length: size, index: 0) } }
+        }
         run { cb in
-            compute(cb, "bakeSky", 8192, 2048) { $0.setTexture(sky, index: 0); $0.setBytes(&u, length: size, index: 0) }
             let b = cb.makeBlitCommandEncoder()!; b.generateMipmaps(for: sky); b.endEncoding()
         }
         let acc = texture(w, h, .rgba32Float), lin = texture(w, h, .rgba16Float)

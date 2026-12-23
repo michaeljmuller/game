@@ -16,5 +16,5 @@ Rules
 - Commit at milestones. Never push.
 
 Concept art
-- cd concepts && swift run -c release concepts <scene>
+- cd concepts && swift run -c release concepts aurora|beach [--variation N]
 - Images are written to concepts/out, which is not tracked.

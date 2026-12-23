@@ -75,8 +75,19 @@ You build or repair something that belongs in the damaged place, such as a sprin
 windbreak or a beacon. Nature does the rest, in stages you can watch: water clears, moss and
 grass spread, trees leaf out, insects and birds return, and light and sound warm up.
 
-Damaged places are bleached, dry, still and silent under a blue sky. They are never dark or
-stormy. Their nights are dim and empty until they recover.
+Natural light means a place is healthy. Strange light means something is wrong. An aurora that
+turns the snow green or purple, or sunlight with an odd cast, tells players a place needs work
+without any marker on screen. Healing it returns the light to normal. (Mike noticed this in
+the first concepts: the tinted snow was beautiful but felt wrong.)
+
+Many damaged places are bleached, dry, still and silent under a blue sky. Each region should
+have its own kind of damage and its own repair. They are never stormy.
+
+Wildfire is one kind. It was already burning when you arrived, and the smoke turns the sun
+copper and the light orange. You put it out, for example by clearing a firebreak and
+redirecting a stream, then reseed. Shoots come up through the ash, then flowers, then young
+trees. The fire stays inside its own area. It never spreads to healthy land, never touches
+anything you built, and does not come back.
 
 A healed place gives new materials and creatures, may reveal a clue, and can be seen from
 far away.
@@ -100,7 +111,8 @@ Mesa desert: red mesas and buttes, slot canyons, long views and hidden oases. At
 Milky Way is the main attraction, reflected in still pools.
 
 Snowy peak: sparkling snow under deep blue sky, with meadows below. At night, a green,
-violet and magenta aurora colors the snow. It washes out the Milky Way, so only the
+violet and magenta aurora fills the sky, while the snow keeps its natural moonlit blue-white
+(the "moonlit" concept, chosen by Mike). It washes out the Milky Way, so only the
 brighter stars show.
 
 

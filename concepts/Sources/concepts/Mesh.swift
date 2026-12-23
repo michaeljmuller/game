@@ -1,6 +1,7 @@
 import simd
 
-enum Mat: Int { case terrain = 0, water, needle, bark, snow, rock, wood, lamp, metal }
+enum Mat: Int { case terrain = 0, water, needle, bark, snow, rock, wood, lamp, metal
+    case leaf, palmLeaf, grass, paint, stripe, glass, flower, foam, palmBark }
 
 struct Vertex {
     var px, py, pz, nx, ny, nz: Float
@@ -85,70 +86,6 @@ struct Mesh {
 }
 
 // MARK: - Generated props
-
-/// Snow-laden conifer: trunk, whorls of drooping branches, twigs with real needles, snow pads.
-func conifer(height H: Float, seed: Int) -> Mesh {
-    var r = RNG(seed), m = Mesh()
-    let lean = V3(r.range(-0.02, 0.02), 0, r.range(-0.02, 0.02))
-    func axis(_ y: Float) -> V3 { V3(lean.x * y * y / H, y, lean.z * y * y / H) }
-    let trunk = (0...14).map { axis(H * Float($0) / 14) }
-    m.tube(trunk, (0...14).map { H * 0.0125 * (1 - Float($0) / 14.5) }, 10, .bark)
-
-    var y = H * r.range(0.05, 0.09)
-    while y < H * 0.985 {
-        let u = y / H
-        let count = Int(r.range(5, 8.5))
-        let a0 = r.next() * 6.28
-        for b in 0..<count {
-            let ang = a0 + (Float(b) + r.range(-0.3, 0.3)) / Float(count) * 6.283
-            let L = max(0.12, powf(1 - u, 0.8) * H * 0.2 * r.range(0.72, 1.15))
-            let out = V3(cosf(ang), 0, sinf(ang)), side = V3(-out.z, 0, out.x)
-            let rise = mix(-0.22, 0.55, u * u), droop = mix(0.42, 0.12, u)
-            let o = axis(y + r.range(-0.08, 0.08))
-            func at(_ t: Float) -> V3 { o + out * (L * t) + V3(0, L * (rise * t - droop * t * t + 0.16 * t * t * t), 0) }
-            let n = max(4, Int(L / 0.09))
-            m.tube((0...4).map { at(Float($0) / 4) }, (0...4).map { L * 0.012 * (1.1 - Float($0) / 4) }, 4, .bark, 0.3)
-            for k in 1...n {
-                let t = Float(k) / Float(n)
-                let p = at(t)
-                let tw = L * 0.42 * powf(1 - t, 0.75) * min(1, t * 4) + 0.07
-                for sgn: Float in [-1, 1] {
-                    let len = tw * r.range(0.7, 1.15)
-                    let d = normalize(side * sgn + out * 0.75 + V3(0, r.range(-0.35, 0.02), 0))
-                    let needles = max(3, Int(len / 0.024))
-                    let up = normalize(cross(d, cross(V3(0, 1, 0), d)))
-                    let across = cross(d, up)
-                    let shade = r.range(0.2, 0.9)
-                    for q in 0..<needles {
-                        let s = (Float(q) + r.next()) / Float(needles)
-                        let root = p + d * (len * s) - V3(0, len * 0.22 * s * s, 0)
-                        let a = r.next() * 6.283
-                        let nd = normalize(d * 0.9 + across * cosf(a) + up * sinf(a) * 0.7)
-                        let nl = r.range(0.045, 0.075)
-                        let w = normalize(cross(nd, V3(r.next() - 0.5, r.next() - 0.5, r.next() - 0.5))) * 0.0035
-                        m.tri(root - w, root + w, root + nd * nl, .needle, shade)
-                    }
-                }
-            }
-            // Snow resting on the branch: domed, lumpy, thinning at the edges.
-            if r.next() < 0.86 && L > 0.25 {
-                let off = V3(r.next() * 90, r.next() * 90, r.next() * 90)
-                let t0 = r.range(0.1, 0.3), t1 = r.range(0.85, 1.0)
-                let thick = min(0.13, 0.03 + L * 0.05) * r.range(0.6, 1.2)
-                m.surface(max(8, Int(L * 9)), 8, .snow, 0.5) { a, c in
-                    let t = mix(t0, t1, a), v = c * 2 - 1
-                    let endFade = min(1, min(a, 1 - a) * 6)
-                    let lump = 0.72 + 0.5 * noise(V3(a * L * 4, v * 1.5, 0) + off)
-                    let width = (L * 0.29 * powf(1 - t, 0.6) + 0.045) * lump * (0.25 + 0.75 * endFade)
-                    let dome = (1 - v * v) * endFade.squareRoot()
-                    return at(t) + side * (v * width) + V3(0, thick * dome * lump - abs(v) * width * 0.35 + 0.004, 0)
-                }
-            }
-        }
-        y += mix(0.36, 0.17, u) * r.range(0.8, 1.2) * H / 16
-    }
-    return m
-}
 
 func boulder(seed: Int) -> Mesh {
     var m = Mesh(), r = RNG(seed)
