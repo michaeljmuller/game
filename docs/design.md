@@ -54,6 +54,9 @@ Exploring: every region is open from the first minute, and you can walk to all o
 Climbing gear, bridges, a glider or a boat make travel quicker or more fun, and reach odd
 corners such as a ledge or an islet. They are never needed to enter a region.
 
+Tools: they never break, wear out or need repair. Mike finds that annoying. A better tool is
+a reason to craft again, not a replacement for a broken one.
+
 Shaping the land: a main activity. See TERRAIN below.
 
 Combat: little or none, and never the focus. Creatures are few and mostly avoidable.

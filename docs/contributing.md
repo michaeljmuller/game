@@ -63,6 +63,7 @@ Mike wants low stakes.
 
 - The player cannot die. Hunger makes the player very slow and blurs the edges
   of the view, and food fixes it.
+- Tools never break or wear out. Mike finds that annoying.
 - Nothing destroys what a player built. Mike dislikes raids and disasters that
   ruin a player's work.
 - Regions are different, not harder. All of them are open from the start, and
