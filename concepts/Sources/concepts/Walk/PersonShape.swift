@@ -101,7 +101,7 @@ enum PersonShape {
         d = melt(d, limb(p, k, a + V3(0.002, 0.02, 0), 0.048, 0.031), 0.03)
         d = melt(d, ball(p, k + V3(0.030, 0.006, 0), V3(0.026, 0.034, 0.030)), 0.03)              // knee cap
         d = melt(d, ball(p, k + V3(0.034, -0.060, -0.002), V3(0.012, 0.018, 0.013)), 0.03)
-        d = melt(d, ball(p, V3(-0.020, 0.365, 0.100), V3(0.041, 0.150, 0.043)), 0.055)            // calf: long and shallow, without an edge
+        d = melt(d, ball(p, V3(-0.027, 0.378, 0.101), V3(0.042, 0.126, 0.047)), 0.050)            // calf: long and shallow, without an edge
         d = melt(d, limb(p, V3(-0.040, 0.24, 0.100), V3(-0.058, 0.055, 0.100), 0.018, 0.012), 0.03) // heel tendon
         d = melt(d, ball(p, a + V3(0.004, 0.006, 0.029), V3(0.013, 0.015, 0.009)), 0.012); d = melt(d, ball(p, a + V3(0.010, 0.012, -0.028), V3(0.013, 0.015, 0.009)), 0.012)
         return melt(d, foot(p), 0.030)
@@ -194,19 +194,20 @@ enum PersonShape {
         var d = both(abs(R - slope) - 0.0030, both(P.y - top, top - drop - P.y)); d = both(d, 0.016 + 0.42 * max(0, top - P.y) - z - (x < 0 ? 1 : 0))
         return melt(d, max(abs(R - 0.0625) - 0.0025, max(P.y - top + 0.002, 1.47 - P.y, 0.030 - z - (x < 0 ? 1 : 0))), 0.004)
     }
-    static let seat = Stack(k: [(0.800, -0.004, 0.112, 0.176), (0.88, -0.006, 0.118, 0.168), (0.96, -0.004, 0.108, 0.154), (1.045, 0, 0.096, 0.146)])
+    static let seat = Stack(k: [(0.700, -0.004, 0.104, 0.176), (0.800, -0.004, 0.112, 0.176), (0.88, -0.006, 0.118, 0.168), (0.96, -0.004, 0.108, 0.154), (1.045, 0, 0.096, 0.146)])
     static func shorts(_ p: V3) -> Float {
         let q = V3(p.x, p.y, abs(p.z)), hem: Float = 0.535, top = V3(-0.002, 0.88, 0.088), low = V3(0.008, 0.50, 0.102)
-        var d = both(seat.far(p), 0.805 - p.y, 0.050)
+        var d = both(seat.far(p), 0.790 - p.y, 0.080)
         d = melt(d, melt(ball(q, V3(-0.044, 0.890, 0.072), V3(0.076, 0.080, 0.076)), ball(p, V3(0.02, 0.86, 0), V3(0.085, 0.06, 0.07)), 0.03), 0.04)
         // The cloth hangs straight down from the fullest part of the seat. It does not follow the body back in.
         var l = melt(limb(q, top, low, 0.085, 0.091), limb(q, V3(-0.026, 0.885, 0.082), V3(0.000, 0.560, 0.103), 0.097, 0.088), 0.02)
+        l = melt(l, limb(q, V3(0.018, 0.870, 0.084), V3(0.010, 0.560, 0.103), 0.091, 0.088), 0.02)
         d = melt(d, ball(p, V3(-0.004, 0.815, 0), V3(0.082, 0.060, 0.050)), 0.035)               // the cloth between the legs
         l += 0.0035 * sinf(atan2f(q.z - 0.10, q.x) * 5 + 2 * noise(p * 6)) * smooth(0.80, 0.56, p.y) + 0.005 * noise(V3(p.x * 8, p.y * 6, p.z * 8))
-        d = both(melt(d, l, 0.040), hem - p.y); let cloth = l + 0.0075
-        // Folds spread from between the legs, outward and up
-        let fan = V2(q.z + 0.01, p.y - 0.785), way = atan2f(fan.y, fan.x), out = length(fan)
-        d += 0.0030 * smooth(-0.01, 0.03, p.x) * sinf(way * 9 + 1.5 * noise(p * 11)) * smooth(0.015, 0.05, out) * smooth(0.17, 0.07, out) * smooth(0.00, 0.06, abs(p.x))
+        d = both(melt(d, l, 0.070), hem - p.y); let cloth = l + 0.0075
+        // A few soft folds hang down the front of each leg. They stay apart, because folds that meet in one point look like a drain.
+        d += 0.0018 * smooth(0.02, 0.07, p.x) * smooth(0.90, 0.80, p.y) * smooth(0.60, 0.72, p.y) * sinf(q.z * 62 + (p.y - 0.8) * 9 + 2.5 * noise(V3(p.x * 4, p.y * 5, p.z * 7)))
+        d = both(d, trunk.far(V3(p.x, max(p.y, 0.872), p.z)) + mix(-0.012, 0.007, smooth(0.80, 0.868, p.y)), 0.010)      // under the shirt, never through it
         let apart = mix(-0.030, 0.012, smooth(0.790, 0.735, p.y)) - q.z; d = both(d, apart, 0.010)                             // the legs never join below the seam
         // Cargo pocket: a layer of the same cloth that follows the leg around, fuller at the bottom, under a flap
         let u = atan2f(q.x - 0.003, q.z - 0.095) * 0.088, v = q.y - 0.688
