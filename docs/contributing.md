@@ -17,6 +17,8 @@ The center of the game is building, gathering, crafting and exploring.
 Immersion is a large part of what Mike enjoys, so every place is beautiful, or
 is waiting for the player to make it beautiful.
 
+The pictures in concept-art.md show the look to aim for in each region.
+
 ## Difficulty
 
 Mike wants low stakes.

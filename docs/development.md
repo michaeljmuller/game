@@ -87,14 +87,7 @@ The three failures in `walk check` that to-do.md lists are known.
 
 ## Still pictures
 
-The project started with still pictures of each region. Each command draws one
-region:
-
-    swift run -c release concepts aurora
-    swift run -c release concepts beach
-    swift run -c release concepts valley
-    swift run -c release concepts desert
-
-`--variation 1` draws only the first version of a picture.
+The project started with still pictures of each region. The pictures and the
+commands that draw them are in concept-art.md.
 
 The vision and project rules to follow are in contributing.md.

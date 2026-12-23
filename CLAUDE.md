@@ -24,7 +24,9 @@ Rules
 
 Concept art
 - cd concepts && swift run -c release concepts aurora|beach|valley|desert [--variation N]
-- Images are written to concepts/out, which is not tracked.
+- Images are written to concepts/out, which is not tracked. The chosen ones are in
+  docs/concept-art, and docs/concept-art.md describes them. Look at the .jpg for a region
+  before changing how that region looks.
 
 Walking on the beach, in real time
 - cd concepts && swift run -c release concepts walk [--resolution 67]

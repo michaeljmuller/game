@@ -250,7 +250,8 @@ LOOK
 
 Realistic, vibrant and high contrast. Natural light, dense plants, weathered objects and
 deep layered distance. No sepia, film grain or faded color. Rich color and deep shadow, and
-the brightest tones are kept for sun glints, water, snow, moons, stars and aurora.
+the brightest tones are kept for sun glints, water, snow, moons, stars and aurora. The
+pictures in concept-art.md show this look for each region.
 
 Known weak points of generated art, to work on early: close-up rock and bark, repeated
 pebbles, uniform grass, stretched cliff textures and flat shade.
