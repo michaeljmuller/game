@@ -35,7 +35,7 @@ enum BeachPlants {
     static func mound(radius R: Float, height H: Float, seed: Int, level: Int) -> Mesh {
         var m = Mesh(), r = RNG(seed); let off = Float(seed) * 3.7, N = Int(2 * .pi * R * (0.4 * R + 0.6 * H) / 0.034)
         func at(_ d: V3, _ k: Float) -> V3 { let g = 1 + 0.30 * noise(d * 1.7 + off) + 0.12 * noise(d * 4.6 + off); return d * V3(R, H, R) * (g * k) }
-        m.surface(level == 0 ? 40 : 20, level == 0 ? 14 : 8, .paddle, 0) { u, v in let y = v * 0.999, e = (1 - y * y).squareRoot(); return at(V3(e * cosf(u * 6.283), y, e * sinf(u * 6.283)), 0.90) - V3(0, 0.12, 0) }
+        m.surface(level == 0 ? 40 : 20, level == 0 ? 14 : 8, .paddle, 0) { u, v in let y = v * 0.999, e = (1 - y * y).squareRoot(); return at(V3(e * cosf(u * 6.283), y, e * sinf(u * 6.283)), 0.70 + 0.20 * smooth(0, 0.35, y)) - V3(0, 0.12, 0) }
         for k in 0..<N {
             let y = (Float(k) + 0.5) / Float(N), e = (1 - y * y).squareRoot(), a = Float(k) * 2.39996, d = V3(e * cosf(a), y, e * sinf(a)), n = normalize(d / V3(R, H, R)), o = at(d, r.range(0.93, 1.05)) + V3(0, 0.03, 0)
             rosette(&m, o, normalize(n * 0.75 + V3(r.range(-0.3, 0.3), 0.62, r.range(-0.3, 0.3))), r.range(0.17, 0.23), r.range(0.15, 0.55) + 0.12 * y, &r, level)
@@ -68,9 +68,9 @@ enum BeachPlants {
     static func fanPalm(height H: Float, seed: Int) -> Mesh {
         var m = Mesh(), r = RNG(seed)
         m.tube((0...12).map { V3(0.05 * sinf(Float($0) * 0.4), H * Float($0) / 12 - 0.1, 0) }, (0...12).map { 0.085 + 0.05 * expf(-Float($0) * 0.9) }, 12, .palmBark)
-        for k in 0..<Int(H * 75) {
-            let y = r.range(0.05, 1) * H, a = Float(k) * 2.4, d = V3(cosf(a), 0, sinf(a)), w = V3(-d.z, 0, d.x) * r.range(0.015, 0.035), o = d * 0.075 + V3(0, y, 0), t = o + d * r.range(0.05, 0.13) + V3(0, r.range(-0.10, 0.14), 0)
-            m.quad(o - w, o + w, t + w * 0.4, t - w * 0.4, .bark, r.next())
+        for k in 0..<Int(H * 150) {
+            let y = r.range(0.05, 1) * H, a = Float(k) * 2.4, d = V3(cosf(a), 0, sinf(a)), w = V3(-d.z, 0, d.x) * r.range(0.022, 0.045), o = d * 0.082 + V3(0, y, 0), q = o + d * r.range(0.025, 0.06) - V3(0, r.range(0.05, 0.09), 0), t = q + d * r.range(-0.02, 0.025) - V3(0, r.range(0.08, 0.20), 0) + w * r.range(-0.8, 0.8), s = r.next()     // old leaf bases hang down in layers
+            m.quad(o - w, o + w, q + w, q - w, .palmBark, s); m.quad(q - w, q + w, t + w * 0.25, t - w * 0.25, .palmBark, s)
         }
         for k in 0..<26 {
             let age = Float(k) / 26, a = Float(k) * 2.39996, el = mix(-0.75, 1.35, age), d = V3(cosf(a) * cosf(el), sinf(el), sinf(a) * cosf(el)), side = V3(-sinf(a), 0, cosf(a)), up = cross(side, d) * (cross(side, d).y < 0 ? -1 : 1), hub = V3(0, H - 0.1, 0) + d * r.range(0.45, 0.75)

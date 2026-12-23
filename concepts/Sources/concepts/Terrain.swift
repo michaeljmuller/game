@@ -140,7 +140,7 @@ final class Terrain {
     }
     /// Height with small wind-shaped drifts, for ground close to the camera.
     func detailed(_ p: V2) -> Float {
-        if kind == .beach { let b = height(p); return Beach.detailed(p, relief?(p, b) ?? b) }
+        if kind == .beach { let b = height(p); return Beach.detailed(p, relief?(p, b) ?? b, ripples: relief == nil ? 1 : 0.3) }
         if kind == .desert { return Desert.detailed(p, Desert.base(p)) }
         if kind == .valley { return Valley.detailed(p, height(p)) }
         let b = height(p)

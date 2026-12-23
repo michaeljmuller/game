@@ -49,28 +49,19 @@ struct Species {
         for _ in 0..<(twigs || H > 25 ? vines : 0) {
             let (c, _) = clumps[Int(r.next() * Float(clumps.count - 1))], len = c.y * r.range(0.45, 0.93), sway = V3(r.range(-0.5, 0.5), 0, r.range(-0.5, 0.5)), n = shaped ? 9 : 4
             m.tube((0...n).map { let t = Float($0) / Float(n); return c + sway * sinf(t * 3) - V3(0, len * t, 0) }, (0...n).map { _ in 0.022 }, 3, .bark, 0.4)
-            if shaped { for k in 0..<Int(len * 5) { let t = r.next(), a = r.next() * 6.28, o = c + sway * sinf(t * 3) - V3(0, len * t, 0), d = V3(cosf(a), -0.7, sinf(a)) * 0.17, w = V3(-sinf(a), 0, cosf(a)) * 0.05, s = 0.3 + 0.1 * Float(k % 5)
-                m.tri(o, o + d * 0.5 + w, o + d, .leaf, s); m.tri(o, o + d, o + d * 0.5 - w, .leaf, s) } }
+            if shaped { for k in 0..<Int(len * 5) { let t = r.next(), a = r.next() * 6.28, o = c + sway * sinf(t * 3) - V3(0, len * t, 0), d = normalize(V3(cosf(a), -0.7, sinf(a))), w = V3(-sinf(a), 0, cosf(a)), s = 0.3 + 0.1 * Float(k % 5)
+                m.picture(from: o, along: d, across: w, size: 0.17, normal: V3(cosf(a) * 0.5, 0.8, sinf(a) * 0.5), .leafOne, s, curved: false) } }
         }
-        let grow = share >= 1 ? 1 : powf(share, -0.5) * 1.10
-        for k in 0..<leaves {
-            var q = RNG(seed &* 1_000_003 &+ k)                       // each leaf keeps its own place at every level
+        // Dress the crown with pictures of leafy twigs. Fewer and larger ones cover the same area from farther away.
+        let grow = share >= 1 ? 1 : powf(share, -0.5) * 1.02, twig: Mat = slim < 0.22 ? .sprigSlim : seed % 3 == 0 ? .sprigLobed : .sprig
+        for k in 0..<leaves / 8 {
+            var q = RNG(seed &* 1_000_003 &+ k)                       // each twig keeps its own place at every level
             if q.next() >= share { continue }
             let (c, cr) = clumps[k % clumps.count], z = q.range(-1, 1), a = q.next() * 6.283, e = (1 - z * z).squareRoot(), d = V3(e * cosf(a), z, e * sinf(a))
-            let n = normalize(d + V3(q.range(-0.6, 0.6), 0.7 + q.range(-0.4, 0.4), q.range(-0.6, 0.6))), along = normalize(cross(n, V3(q.range(-1, 1), q.range(-1, 1), q.range(-1, 1)))), w = cross(n, along)
-            let L0 = leaf * q.range(0.7, 1.3), L = L0 * grow, W = L * slim
-            // Larger leaves are pulled inwards, so the outline does not grow.
-            let mid = c + d * V3(1.25, 0.8, 1.25) * (cr * powf(q.next(), 0.30)) - d * ((L - L0) * 0.12), p = mid - along * (L * 0.5)
-            let mt: Mat = q.next() < flowers ? .flower : .leaf, s = min(1, q.next() * 0.55 + 0.45 * max(0, d.y) + pale)
-            let first = m.v.count, tip = p + along * L - n * (L * 0.2)
-            var tilt = V3.zero
-            if shaped {
-                let m1 = p + along * (L * 0.40), lift = n * (L * 0.05)
-                for x in [w, -w] { let b = m1 + x * W + lift, b2 = p + along * (L * 0.72) + x * (W * 0.62) - n * (L * 0.03); m.tri(p, b, m1, mt, s); m.tri(m1, b, b2, mt, s); m.tri(m1, b2, tip, mt, s) }
-            } else { let b = p + along * (L * 0.5); m.tri(p, b + w * W, tip, mt, s); m.tri(p, tip, b - w * W, mt, s) }
-            for k in first..<m.v.count {
-                // Smooth shading across each half of the leaf, with a soft fold along the middle.
-                tilt = w * (shaped ? (k - first < 9 ? 0.22 : -0.22) : 0); let x = normalize(n * 0.7 + d * 0.65 + tilt); (m.v[k].nx, m.v[k].ny, m.v[k].nz) = (x.x, x.y, x.z) }
+            let S0 = leaf * 2.7 * q.range(0.75, 1.25), S = S0 * grow, along = normalize(d + V3(q.range(-0.7, 0.7), q.range(-0.65, 0.35), q.range(-0.7, 0.7))), face = V3(q.range(-0.7, 0.7), 0.9, q.range(-0.7, 0.7)) + d * 0.5
+            let w = normalize(cross(along, face)), mid = c + d * V3(1.12, 0.72, 1.12) * (cr * powf(q.next(), 0.30)) - d * ((S - S0) * 0.12)
+            let mt: Mat = q.next() < flowers * 2 ? .sprigFlower : twig, s = min(1, q.next() * 0.55 + 0.45 * max(0, d.y) + pale)
+            m.picture(from: mid - along * (S * 0.5), along: along, across: w, size: S, normal: normalize(d * 0.8 + V3(0, 0.45, 0) + face * 0.15), mt, s, curved: shaped)
         }
         return m
     }
@@ -78,10 +69,10 @@ struct Species {
     /// They are separate objects from the tree, so they can be gathered on their own.
     private func climbers(_ tree: Mesh, _ clumps: [(V3, Float)], full: Bool) -> Mesh {
         var r = RNG(seed + 5000), m = Mesh()
+        let H = height
         func leaf(_ o: V3, _ a: Float, _ size: Float, _ s: Float) {
-            let d = normalize(V3(cosf(a), r.range(-0.9, -0.2), sinf(a))), w = V3(-sinf(a), 0, cosf(a)), L = size * (full ? 1 : 1.7), n = V3(cosf(a) * 0.5, 0.8, sinf(a) * 0.5), first = m.v.count
-            m.tri(o, o + d * (L * 0.42) + w * (L * 0.40), o + d * L, .leaf, s); m.tri(o, o + d * L, o + d * (L * 0.42) - w * (L * 0.40), .leaf, s)
-            for k in first..<m.v.count { (m.v[k].nx, m.v[k].ny, m.v[k].nz) = (n.x, n.y, n.z) }
+            let d = normalize(V3(cosf(a), r.range(-0.9, -0.2), sinf(a))), w = V3(-sinf(a), 0, cosf(a)), L = size * (full ? 1 : 1.7), n = V3(cosf(a) * 0.5, 0.8, sinf(a) * 0.5)
+            m.picture(from: o, along: d, across: w, size: L, normal: n, .leafOne, s, curved: false)
         }
         // The first tube of the tree is its trunk: three rings of points.
         let sides = 9, rings = (0..<3).map { k -> (V3, Float) in let p = (0..<sides).map { tree.v[k * sides + $0].p }, c = p.reduce(V3.zero, +) / Float(sides); return (c, length(p[0] - c)) }
@@ -90,7 +81,7 @@ struct Species {
             let a0 = Float(k) * 1.6 + r.next(), turns = r.range(0.5, 2.2) * (k % 2 == 0 ? 1 : -1), top = r.range(0.55, 1), n = full ? 26 : 9, thick = r.range(0.012, 0.030)
             func at(_ t: Float) -> V3 { let (c, R) = trunkAt(t * top), a = a0 + turns * t * 5 + 0.4 * sinf(t * 11); return c + V3(cosf(a), 0, sinf(a)) * (R + thick * 0.6) }
             m.tube((0...n).map { at(Float($0) / Float(n)) }, (0...n).map { _ in thick }, full ? 5 : 3, .bark, 0.5)
-            for _ in 0..<(full ? 95 : 30) { let t = r.next(), p = at(t), c = trunkAt(t * top).0; leaf(p, atan2f(p.z - c.z, p.x - c.x) + r.range(-1.2, 1.2), r.range(0.09, 0.20), r.range(0.1, 0.8)) }
+            for _ in 0..<(full ? 95 : 30) { let t = r.next(), p = at(t), c = trunkAt(t * top).0; leaf(p, atan2f(p.z - c.z, p.x - c.x) + r.range(-1.2, 1.2), r.range(0.09, 0.20) * min(1, 18 / H), r.range(0.1, 0.8)) }
         }
         for k in 0..<13 {
             let c = clumps[Int(r.next() * Float(clumps.count - 1))].0, end = r.range(0.3, 2.6), len = c.y - end; if len < 1 { continue }
@@ -109,6 +100,6 @@ struct Species {
     }
     func vineKind() -> ObjectKind { ObjectKind(lods: [mesh(share: 1, shaped: true, sides: 9, vinesOnly: true), mesh(share: 1, shaped: false, sides: 9, vinesOnly: true)], ends: [20, 78]) }
     func kind(_ ends: [Float], card: Bool, solid: Bool = true) -> ObjectKind {
-        ObjectKind(lods: [mesh(share: 1, shaped: true, sides: 9), mesh(share: 0.40, shaped: false, sides: 6), mesh(share: card ? 0.13 : 0.16, shaped: false, sides: 4, twigs: height > 25)], ends: ends, card: card, trunk: solid ? height * trunk * 1.25 + 0.03 : 0, canopy: card ? height * 0.42 : 0)
+        ObjectKind(lods: [mesh(share: 1, shaped: true, sides: 9), mesh(share: height < 6 ? 0.85 : 0.72, shaped: false, sides: 6), mesh(share: height < 6 ? 0.68 : 0.42, shaped: false, sides: 4, twigs: height > 25)], ends: ends, card: card, trunk: solid ? height * trunk * 1.25 + 0.03 : 0, canopy: card ? height * 0.42 : 0)
     }
 }

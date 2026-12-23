@@ -30,10 +30,11 @@ final class WalkRenderer {
     private var render: [String: MTLRenderPipelineState] = [:], compute: [String: MTLComputePipelineState] = [:]
     private var vb: MTLBuffer!, ib: MTLBuffer!, placed: MTLBuffer!, kindBuf: MTLBuffer!, grid: MTLBuffer!, gridIdx: MTLBuffer!, ringIdx: MTLBuffer!, layerBuf: MTLBuffer!
     private var gridCount = 0, ringCount = 0, placedCount = 0
-    private struct Slot { var start: UInt32, count: UInt32, base: Int32, capacity: Int, card: Bool }
+    private struct Slot { var start: UInt32, count: UInt32, base: Int32, capacity: Int, card: Bool, cut: Bool }
     private var slots: [Slot] = [], slotBase: [UInt32] = []
     private var argBufs: [MTLBuffer] = [], idBuf: MTLBuffer!
     private var nearH: MTLTexture!, farH: MTLTexture!, nearN: MTLTexture!, farN: MTLTexture!, sky: MTLTexture!, canopy: MTLTexture!
+    private var twigs: MTLTexture!, twigNormals: MTLTexture!
     private var cards: MTLTexture!, cardNormals: MTLTexture!, shadowMap: MTLTexture!
     private let depthOn: MTLDepthStencilState, depthSky: MTLDepthStencilState, depthOff: MTLDepthStencilState, depthShadow: MTLDepthStencilState
     var look = Uniforms()
@@ -85,8 +86,8 @@ final class WalkRenderer {
         do {
             let src = try ["scene", "walk"].map { try String(contentsOf: Bundle.module.url(forResource: $0, withExtension: "metal", subdirectory: "Shaders")!, encoding: .utf8) }.joined(separator: "\n")
             let lib = try d.makeLibrary(source: src, options: nil)
-            func rp(_ name: String, _ v: String, _ f: String?, _ colors: [MTLPixelFormat], depth: Bool = true, fading: Bool = false) throws {
-                var on = fading; let k = MTLFunctionConstantValues(); k.setConstantValue(&on, type: .bool, index: 0)
+            func rp(_ name: String, _ v: String, _ f: String?, _ colors: [MTLPixelFormat], depth: Bool = true, fading: Bool = false, cut: Bool = false) throws {
+                var on = fading, holes = cut; let k = MTLFunctionConstantValues(); k.setConstantValue(&on, type: .bool, index: 0); k.setConstantValue(&holes, type: .bool, index: 1)
                 let p = MTLRenderPipelineDescriptor()
                 p.vertexFunction = try lib.makeFunction(name: v, constantValues: k); if let f { p.fragmentFunction = try lib.makeFunction(name: f, constantValues: k) }
                 for (i, c) in colors.enumerated() { p.colorAttachments[i].pixelFormat = c }
@@ -96,6 +97,7 @@ final class WalkRenderer {
             let g: [MTLPixelFormat] = [.rgba16Float, .rg16Float]
             try rp("ground", "groundVertex", "groundFragment", g); try rp("obj", "objVertex", "objFragment", g); try rp("card", "cardVertex", "cardFragment", g)
             try rp("obj fading", "objVertex", "objFragment", g, fading: true); try rp("card fading", "cardVertex", "cardFragment", g, fading: true)
+            try rp("obj cut", "objVertex", "objFragment", g, cut: true); try rp("obj cut fading", "objVertex", "objFragment", g, fading: true, cut: true); try rp("shadow cut", "shadowVertex", "shadowCut", [], cut: true); try rp("bake cut", "bakeVertex", "bakeFragment", [.rgba8Unorm, .rgba8Unorm], cut: true)
             try rp("beast", "beastVertex", "beastFragment", g); try rp("beast shadow", "beastShadow", nil, [])
             try rp("sky", "fullVertex", "skyFragment", g); try rp("sea", "seaVertex", "seaFragment", g, depth: false); try rp("shadow", "shadowVertex", nil, [])
             try rp("bake", "bakeVertex", "bakeFragment", [.rgba8Unorm, .rgba8Unorm]); try rp("finish", "fullVertex", "finishFragment", [.rgba16Float], depth: false)
@@ -197,13 +199,13 @@ final class WalkRenderer {
         }
         let stride = MemoryLayout<Vertex>.stride, nv = meshes.reduce(0) { $0 + $1.v.count }, ni = meshes.reduce(0) { $0 + $1.i.count }
         vb = dev.makeBuffer(length: nv * stride)!; ib = dev.makeBuffer(length: ni * 4)!
-        var vo = 0, io = 0, where_: [(Int, Int, Int)] = []
+        var vo = 0, io = 0, where_: [(Int, Int, Int, Bool)] = []
         for m in meshes {
             m.v.withUnsafeBytes { vb.contents().advanced(by: vo * stride).copyMemory(from: $0.baseAddress!, byteCount: $0.count) }
             m.i.withUnsafeBytes { ib.contents().advanced(by: io * 4).copyMemory(from: $0.baseAddress!, byteCount: $0.count) }
-            where_.append((io, m.i.count, vo)); vo += m.v.count; io += m.i.count
+            where_.append((io, m.i.count, vo, m.v.contains { $0.aux >= 27 })); vo += m.v.count; io += m.i.count
         }
-        slots = refs.map { let q = where_[$0.mesh]; return Slot(start: UInt32(q.0), count: UInt32(q.1), base: Int32(q.2), capacity: $0.capacity, card: $0.card) }
+        slots = refs.map { let q = where_[$0.mesh]; return Slot(start: UInt32(q.0), count: UInt32(q.1), base: Int32(q.2), capacity: $0.capacity, card: $0.card, cut: q.3) }
         var at: UInt32 = 0
         for _ in 0..<Self.views { for s in slots { slotBase.append(at); at += UInt32(s.capacity) } }
         idBuf = dev.makeBuffer(length: Int(at) * 4, options: .storageModePrivate)!
@@ -216,11 +218,44 @@ final class WalkRenderer {
         placed = dev.makeBuffer(bytes: data, length: data.count * MemoryLayout<PlacedData>.stride)!
         kindBuf = dev.makeBuffer(bytes: kinds, length: kinds.count * MemoryLayout<KindData>.stride)!
         layerBuf = dev.makeBuffer(bytes: layers, length: layers.count * 4)!
+        bakeTwigs(stride: stride)
         bakeCards(cardKinds.map { (kinds[$0.0], $0.1) }, stride: stride)
         bakeCanopy(world)
         print("  \(ni / 3 / 1000)k unique triangles, \(data.count) objects, \(slots.count) kinds and detail levels")
     }
 
+    /// Photographs each sort of leafy twig, for the trees and shrubs to wear.
+    private func bakeTwigs(stride: Int) {
+        let S = 1024, kinds = Twigs.kinds, z = texture(S, S, .depth32Float)
+        twigs = texture(S, S, .rgba8Unorm, mips: true, layers: kinds.count, target: true); twigNormals = texture(S, S, .rgba8Unorm, mips: true, layers: kinds.count, target: true)
+        for (layer, kind) in kinds.enumerated() {
+            let m = Twigs.mesh(kind), v = dev.makeBuffer(bytes: m.v, length: m.v.count * stride)!, i = dev.makeBuffer(bytes: m.i, length: m.i.count * 4)!
+            now { cb in
+                let p = MTLRenderPassDescriptor()
+                for (j, t) in [twigs!, twigNormals!].enumerated() { p.colorAttachments[j].texture = t; p.colorAttachments[j].slice = layer; p.colorAttachments[j].loadAction = .clear; p.colorAttachments[j].storeAction = .store; p.colorAttachments[j].clearColor = MTLClearColorMake(0, 0, 0, 0) }
+                p.depthAttachment.texture = z; p.depthAttachment.clearDepth = 1; p.depthAttachment.loadAction = .clear
+                var b = BakeView(m: M4(rows: [SIMD4(1, 0, 0, 0), SIMD4(0, 1, 0, 0), SIMD4(0, 0, -0.25, 0.5), SIMD4(0, 0, 0, 1)]), info: SIMD4(0, 0, 1, 0))
+                let e = cb.makeRenderCommandEncoder(descriptor: p)!
+                e.setRenderPipelineState(render["bake"]!); e.setDepthStencilState(depthShadow); e.setVertexBuffer(v, offset: 0, index: 1)
+                e.setVertexBytes(&b, length: MemoryLayout<BakeView>.stride, index: 0); e.setFragmentBytes(&b, length: MemoryLayout<BakeView>.stride, index: 0)
+                e.drawIndexedPrimitives(type: .triangle, indexCount: m.i.count, indexType: .uint32, indexBuffer: i, indexBufferOffset: 0); e.endEncoding()
+            }
+        }
+        mipmap([twigs, twigNormals])
+    }
+    /// The twig pictures side by side, for checking.
+    func saveTwigs(_ url: URL) {
+        let S = 1024, n = Twigs.kinds.count, b = dev.makeBuffer(length: S * S * 4 * n)!
+        now { cb in let e = cb.makeBlitCommandEncoder()!; for k in 0..<n { e.copy(from: twigs, sourceSlice: k, sourceLevel: 0, sourceOrigin: MTLOrigin(), sourceSize: MTLSize(width: S, height: S, depth: 1), to: b, destinationOffset: k * S * S * 4, destinationBytesPerRow: S * 4, destinationBytesPerImage: S * S * 4) }; e.endEncoding() }
+        let p = b.contents().assumingMemoryBound(to: UInt8.self); var f = [Float](repeating: 1, count: S * n * S * 4)
+        // Average color and coverage of every smaller copy: all sizes should agree.
+        for k in 0..<n { var line = "  \(Twigs.kinds[k]):"; for level in [0, 2, 4, 6, 8] {
+            let W = S >> level, q = dev.makeBuffer(length: W * W * 4)!; now { cb in let e = cb.makeBlitCommandEncoder()!; e.copy(from: twigs, sourceSlice: k, sourceLevel: level, sourceOrigin: MTLOrigin(), sourceSize: MTLSize(width: W, height: W, depth: 1), to: q, destinationOffset: 0, destinationBytesPerRow: W * 4, destinationBytesPerImage: W * W * 4); e.endEncoding() }
+            let c = q.contents().assumingMemoryBound(to: UInt8.self); var g = 0, al = 0, dark = 0; for i in 0..<W * W { g += Int(c[i * 4 + 1]); al += Int(c[i * 4 + 3]); if c[i * 4 + 3] > 115 && Int(c[i * 4 + 1]) * 5 < Int(c[i * 4 + 3]) { dark += 1 } }
+            line += String(format: "  1/%d green %.2f cover %.2f black %d", 1 << level, Float(g) / Float(al), Float(al) / Float(W * W * 255), dark) }; print(line) }
+        for k in 0..<n { for y in 0..<S { for x in 0..<S { let i = ((k * S + y) * S + x) * 4, o = (y * S * n + k * S + x) * 4; if p[i + 3] > 127 { for c in 0..<3 { let v = Float(p[i + c]) / 255; f[o + c] = v * v } } } } }
+        Renderer.writePNG(f, S * n, S, url)
+    }
     private func bakeCards(_ list: [(KindData, Mesh)], stride: Int) {
         let S = 384
         cards = texture(S * 16, S * 3, .rgba8Unorm, mips: true, layers: list.count, target: true); cardNormals = texture(S * 16, S * 3, .rgba8Unorm, mips: true, layers: list.count, target: true)
@@ -232,7 +267,7 @@ final class WalkRenderer {
                 for (j, t) in [cards!, cardNormals!].enumerated() { p.colorAttachments[j].texture = t; p.colorAttachments[j].slice = layer; p.colorAttachments[j].loadAction = .clear; p.colorAttachments[j].storeAction = .store; p.colorAttachments[j].clearColor = MTLClearColorMake(0, 0, 0, 0) }
                 p.depthAttachment.texture = z; p.depthAttachment.clearDepth = 1; p.depthAttachment.loadAction = .clear
                 let e = cb.makeRenderCommandEncoder(descriptor: p)!
-                e.setRenderPipelineState(render["bake"]!); e.setDepthStencilState(depthShadow); e.setVertexBuffer(v, offset: 0, index: 1)
+                e.setRenderPipelineState(render["bake cut"]!); e.setFragmentTexture(twigs, index: 7); e.setDepthStencilState(depthShadow); e.setVertexBuffer(v, offset: 0, index: 1)
                 for el in 0..<3 { for az in 0..<16 {
                     let a = Float(az) / 16 * 2 * .pi, u = Float(el) * .pi / 6, d = V3(cosf(a) * cosf(u), sinf(u), sinf(a) * cosf(u)), right = V3(sinf(a), 0, -cosf(a))
                     var top = cross(right, -d); if top.y < 0 { top = -top }
@@ -365,7 +400,7 @@ final class WalkRenderer {
 
         placeAnimals(cam.eye)
         // Your eyes adjust to the shade.
-        let shade = shadeAt(V2(cam.eye.x, cam.eye.z)); adapt = prevPlain == nil ? shade : adapt + (shade - adapt) * 0.02; U.exposure *= 1 + 0.75 * adapt
+        let shade = shadeAt(V2(cam.eye.x, cam.eye.z)); adapt = prevPlain == nil ? shade : adapt + (shade - adapt) * 0.02; U.exposure *= 1 + 1.35 * adapt
         let cb = queue.makeCommandBuffer()!, args = argBufs[frameNo % 3], S = slots.count, FS = MemoryLayout<FrameData>.stride, US = MemoryLayout<Uniforms>.stride
         let ap = args.contents().assumingMemoryBound(to: UInt32.self)
         for v in 0..<Self.views { for (s, q) in slots.enumerated() {
@@ -383,7 +418,8 @@ final class WalkRenderer {
             let e = cb.makeRenderCommandEncoder(descriptor: p)!
             e.setRenderPipelineState(render["shadow"]!); e.setDepthStencilState(depthShadow); e.setDepthClipMode(.clamp); e.setDepthBias(0, slopeScale: 1.5, clamp: 0.002)
             var t = time; e.setVertexBytes(&cascadeM[c], length: 64, index: 0); e.setVertexBuffer(vb, offset: 0, index: 1); e.setVertexBuffer(placed, offset: 0, index: 2); e.setVertexBuffer(idBuf, offset: 0, index: 3); e.setVertexBytes(&t, length: 4, index: 4)
-            for (s, q) in slots.enumerated() where !q.card { e.drawIndexedPrimitives(type: .triangle, indexType: .uint32, indexBuffer: ib, indexBufferOffset: 0, indirectBuffer: args, indirectBufferOffset: ((c + 1) * S + s) * 20) }
+            e.setFragmentTexture(twigs, index: 7)
+            for cut in [false, true] { e.setRenderPipelineState(render[cut ? "shadow cut" : "shadow"]!); for (s, q) in slots.enumerated() where !q.card && q.cut == cut { e.drawIndexedPrimitives(type: .triangle, indexType: .uint32, indexBuffer: ib, indexBufferOffset: 0, indirectBuffer: args, indirectBufferOffset: ((c + 1) * S + s) * 20) } }
             if c == 0 { e.setRenderPipelineState(render["beast shadow"]!); drawAnimals(e) }
             e.endEncoding()
         }
@@ -395,10 +431,11 @@ final class WalkRenderer {
         e.setDepthStencilState(depthOn); e.setVertexBytes(&F, length: FS, index: 0); e.setFragmentBytes(&F, length: FS, index: 0); e.setFragmentBytes(&U, length: US, index: 1)
         e.setFragmentTexture(sky, index: 4); e.setFragmentTexture(shadowMap, index: 5); e.setFragmentTexture(canopy, index: 6); e.setFragmentTexture(nearN, index: 2)
         e.setVertexBuffer(vb, offset: 0, index: 1); e.setVertexBuffer(placed, offset: 0, index: 2); e.setVertexBuffer(idBuf, offset: 0, index: 3); e.setVertexBuffer(kindBuf, offset: 0, index: 4); e.setVertexBuffer(layerBuf, offset: 0, index: 5)
-        for (card, fading) in [(false, false), (false, true), (true, false), (true, true)] {
-            e.setRenderPipelineState(render[(card ? "card" : "obj") + (fading ? " fading" : "")]!)
+        e.setFragmentTexture(twigs, index: 7); e.setFragmentTexture(twigNormals, index: 8)
+        for (card, cut, fading) in [(false, false, false), (false, false, true), (false, true, false), (false, true, true), (true, false, false), (true, false, true)] {
+            e.setRenderPipelineState(render[(card ? "card" : cut ? "obj cut" : "obj") + (fading ? " fading" : "")]!)
             if card { e.setFragmentTexture(cards, index: 0); e.setFragmentTexture(cardNormals, index: 1) }
-            for (s, q) in slots.enumerated() where q.card == card { e.drawIndexedPrimitives(type: .triangle, indexType: .uint32, indexBuffer: ib, indexBufferOffset: 0, indirectBuffer: args, indirectBufferOffset: ((fading ? 5 * S : 0) + s) * 20) }
+            for (s, q) in slots.enumerated() where q.card == card && (card || q.cut == cut) { e.drawIndexedPrimitives(type: .triangle, indexType: .uint32, indexBuffer: ib, indexBufferOffset: 0, indirectBuffer: args, indirectBufferOffset: ((fading ? 5 * S : 0) + s) * 20) }
         }
         e.setRenderPipelineState(render["beast"]!); drawAnimals(e)
         e.setRenderPipelineState(render["ground"]!); e.setVertexBuffer(grid, offset: 0, index: 1); e.setVertexTexture(nearH, index: 0); e.setVertexTexture(farH, index: 1); e.setFragmentTexture(nearN, index: 2); e.setFragmentTexture(farN, index: 3)

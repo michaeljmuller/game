@@ -61,6 +61,15 @@ func replayLog(_ r: WalkRenderer) {
     }
 }
 
+/// Redraws the last view in the newest play log, to see what the player is looking at now.
+func redrawLatest(_ r: WalkRenderer) {
+    let dir = out.appendingPathComponent("logs"), files = ((try? FileManager.default.contentsOfDirectory(atPath: dir.path)) ?? []).filter { $0.hasSuffix(".csv") }.sorted()
+    guard let name = files.last, let text = try? String(contentsOf: dir.appendingPathComponent(name), encoding: .utf8), let q = text.split(separator: "\n").dropFirst().map({ $0.split(separator: ",").compactMap { Double($0) } }).last(where: { $0.count == 13 && $0[10] > 64 }) else { fail("No play logs yet. Run: concepts walk") }
+    let W = Int(q[10]), H = Int(q[11]), t = r.target(W, H), cam = Camera(eye: V3(Float(q[5]), Float(q[6]), Float(q[7])), yaw: Float(q[8]), pitch: Float(q[9])); r.resize(W, H, scale: Float(q[12])); r.cut()
+    for k in 0..<60 { r.life?.update(1 / 60, player: cam.eye); r.draw(cam, time: Float(q[0]) + Float(k) / 60, into: t) }
+    r.save(t, out.appendingPathComponent("walk-here.png")); print(String(format: "  %@ at %.0f s: %.1f, %.1f facing %.2f, looking up %.2f", name, q[0], q[5], q[7], q[8], q[9]))
+}
+
 /// Takes a close portrait of one animal of each sort.
 func portraits(_ r: WalkRenderer) {
     let W = 1000, H = 422, t = r.target(W, H); r.resize(W, H, scale: 1); let away = V3(0, 400, 0); guard let life = r.life else { return }

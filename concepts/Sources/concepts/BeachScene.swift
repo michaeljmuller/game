@@ -65,9 +65,9 @@ enum Beach {
         let reef = 3.6 * exp(-powf((o - 205) / 13, 2)) * smooth(-0.15, 0.25, noise(V3(p.x / 60, 7, p.y / 60)))
         return shelf + reef
     }
-    static func detailed(_ p: V2, _ b: Float) -> Float {
+    static func detailed(_ p: V2, _ b: Float, ripples: Float = 1) -> Float {
         let dry = smooth(0.35, 1.3, b)
-        let ripple = noise(V3(p.x * 2.2 + noise(V3(p.x * 0.5, 3, p.y * 0.5)) * 1.5, 5, p.y * 5.5)) * 0.016
+        let ripple = noise(V3(p.x * 2.2 + noise(V3(p.x * 0.5, 3, p.y * 0.5)) * 1.5, 5, p.y * 5.5)) * 0.016 * ripples
         let lumps = fbm(V3(p.x * 0.45, 8, p.y * 0.45), 5) * 0.20
         let scuff = max(0, noise(V3(p.x * 3.1, 2, p.y * 3.1)) - 0.15) * -0.07
         let bed = noise(V3(p.x * 0.8, 1, p.y * 2.6)) * 0.035 * smooth(0.0, -0.5, b)
