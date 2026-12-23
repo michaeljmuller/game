@@ -202,14 +202,15 @@ enum PersonShape {
     static func collar(_ P: V3) -> Float {
         // A low band around the neck. The collar folds over it, lies on the shoulders and chest, and falls open in front.
         let x = P.x + 0.014, z = abs(P.z), R = (x * x + z * z).squareRoot(), a = atan2f(z, x)       // 0 in front, pi behind
-        let top = 1.500 + 0.036 * smooth(0.5, 2.5, a), drop = 0.044 + 0.022 * smooth(1.15, 0.55, a)
+        let top = 1.500 + 0.036 * smooth(0.5, 2.5, a), drop = 0.044 + 0.022 * smooth(1.15, 0.55, a) + 0.021 * smooth(1.3, 2.3, a)
+        let flare: Float = 0.013                 // the top edge leans away from the neck
         func out(_ y: Float) -> Float {
             let c = trunk.at(y), r: Float = 2.3, under = powf(powf(abs(cosf(a)) / c.d, r) + powf(sinf(a) / c.w, r), -1 / r) + 0.0065       // on the shirt
-            let free = 0.0655 + 0.040 * powf(max(0, (top - y) / drop), 0.75); return mix(both(free, under, 0.010), free, smooth(1.482, 1.506, y))
+            let free = 0.0655 + flare + 0.034 * powf(max(0, (top - y) / drop), 0.75); return mix(both(free, under, 0.010), free, smooth(1.482, 1.506, y))
         }
         let slope = out(P.y), steep = (out(P.y - 0.002) - out(P.y + 0.002)) / 0.004
-        var d = both(abs(R - slope) / (1 + steep * steep).squareRoot() - 0.0028, both(P.y - top, top - drop - P.y)); d = both(d, 0.030 + 0.62 * max(0, top - P.y) - z - (x < 0 ? 1 : 0))
-        return melt(d, max(abs(R - 0.0625) - 0.0025, max(P.y - top + 0.002, 1.47 - P.y, 0.040 - z - (x < 0 ? 1 : 0))), 0.004)
+        var d = both(abs(R - slope) / (1 + steep * steep).squareRoot() - 0.0028, both(P.y - top, top - drop - P.y)); d = both(d, 0.043 + 0.46 * max(0, top - P.y) - z - (x < 0 ? 1 : 0))
+        return melt(d, max(abs(R - 0.0625 - flare * smooth(1.470, top, P.y)) - 0.0025, max(P.y - top + 0.002, 1.47 - P.y, 0.054 - z - (x < 0 ? 1 : 0))), 0.004)
     }
     static let seat = Stack(k: [(0.700, -0.004, 0.104, 0.176), (0.800, -0.004, 0.112, 0.176), (0.88, -0.006, 0.118, 0.168), (0.96, -0.004, 0.108, 0.154), (1.045, 0, 0.096, 0.146)])
     static func shorts(_ p: V3) -> Float {
