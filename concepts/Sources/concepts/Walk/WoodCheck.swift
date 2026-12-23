@@ -99,6 +99,9 @@ func woodPortraits(_ r: WalkRenderer, _ world: BeachWorld) {
         hands.start(); let b = Hands.beat[tool]!; for _ in 0..<Int(b.hit * 0.6 * 60) { _ = hands.update(dt) }; shot("\(tool)-back", c, hand: true)
         while !hands.update(dt) {}; _ = woods.strike(c, tool); run(0.08, c); shot("\(tool)-hit", c, hand: true)
     }
+    // The hand up close, against the open beach
+    let open = Camera(eye: V3(0, r.ground(V2(0, 6)) + 1.7, 6), yaw: 3.1, pitch: 0)
+    for tool in [Tool.hands, .axe] { hands = Hands(); hands.tool = tool; for _ in 0..<60 { _ = hands.update(dt) }; shot("close-\(tool)", open, hand: true, 2400, 1600); hands.start(); while !hands.update(dt) {}; shot("closehit-\(tool)", open, hand: true, 2400, 1600) }
     // A bounce off the plane and a miss, in small steps
     let plane = world.place.filter { world.groups["plane"]!.contains($0.mesh) }.compactMap { at($0, woods, r, want: .metal) }.first ?? c, air = Camera(eye: V3(0, r.ground(V2(0, 6)) + 1.7, 6), yaw: 3.1, pitch: 0)
     for (name, tool, v) in [("bounce", Tool.axe, plane), ("miss", .axe, air), ("punchmiss", .hands, air)] {

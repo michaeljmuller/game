@@ -69,11 +69,19 @@ struct Hands {
 
     /// The skin is painted by height, as on the man on the beach, so the hand is made at the height of an arm.
     private static let rest = V3(0, 1.2, 0)
+    /// Distance from the hand, then half the width and half the thickness of the arm there
+    private static let arm: [V3] = [V3(0, 0.034, 0.020), V3(0.055, 0.0305, 0.0190), V3(0.090, 0.0275, 0.0185), V3(0.135, 0.0300, 0.0220), V3(0.205, 0.0375, 0.0310), V3(0.275, 0.0415, 0.0375), V3(0.380, 0.0400, 0.0380), V3(0.980, 0.0440, 0.0440)]
     static func fist() -> PersonShape.Shape {
         typealias S = PersonShape
         func solid(_ P: V3) -> Float {
             let p = P - rest
-            var d = S.melt(S.limb(p, V3(-0.066, 0.004, 0.006), V3(-0.28, -0.012, 0.004), 0.0265, 0.037), S.limb(p, V3(-0.28, -0.012, 0.004), V3(-0.96, -0.05, 0), 0.037, 0.040), 0.02)                       // forearm
+            // The arm is flat and narrow at the wrist, and gets thick and round towards the elbow.
+            let t = max(0, -p.x), n = Self.arm.lastIndex { $0.x <= t } ?? 0, a = Self.arm[n], b = Self.arm[min(n + 1, Self.arm.count - 1)], f = b.x > a.x ? min(1, (t - a.x) / (b.x - a.x)) : 0, g = a + (b - a) * (f * f * (3 - 2 * f))
+            let e = V2(p.y - 0.001 + 0.048 * t, p.z - 0.009 + 0.012 * min(t, 0.5)), k0 = simd_length(e / V2(g.y, g.z)), k1 = simd_length(e / V2(g.y * g.y, g.z * g.z))
+            var d = max(k1 > 1e-6 ? k0 * (k0 - 1) / k1 : -g.z, p.x + 0.040)
+            d = S.melt(d, S.ball(p, V3(-0.088, -0.024, 0.016), V3(0.011, 0.008, 0.009)), 0.012)                          // the small bone at the wrist
+            d = S.melt(d, S.limb(p, V3(-0.070, 0.012, 0.000), V3(-0.032, 0.026, -0.008), 0.0145, 0.0185), 0.022)          // heel of the hand, on both sides
+            d = S.melt(d, S.limb(p, V3(-0.070, -0.012, -0.001), V3(-0.026, -0.026, -0.008), 0.0140, 0.0150), 0.022)
             d = S.melt(d, S.ball(p, V3(-0.024, 0.002, 0.012), V3(0.052, 0.046, 0.021)), 0.030)                           // back of the hand
             d = S.melt(d, S.ball(p, V3(-0.030, 0.026, -0.008), V3(0.030, 0.020, 0.022)), 0.020)                          // ball of the thumb
             for (k, y) in [Float(0.031), 0.0105, -0.0100, -0.0290].enumerated() {
@@ -81,8 +89,8 @@ struct Hands {
                 var f = S.limb(p, V3(-0.020, y * 0.80, 0.017), a, 0.0095, r + 0.0008); f = S.melt(f, S.limb(p, a, b, r, r * 0.97), 0.004); f = S.melt(f, S.limb(p, b, c, r * 0.97, r * 0.90), 0.004); f = S.melt(f, S.limb(p, c, e, r * 0.90, r * 0.82), 0.004)
                 d = S.melt(d, f, k == 0 ? 0.008 : 0.0045)
             }
-            var t = S.limb(p, V3(-0.040, 0.030, -0.006), V3(-0.006, 0.047, -0.024), 0.0150, 0.0125); t = S.melt(t, S.limb(p, V3(-0.006, 0.047, -0.024), V3(0.021, 0.034, -0.040), 0.0122, 0.0098), 0.005)       // thumb, across the fingers
-            return S.melt(d, t, 0.006)
+            var u = S.limb(p, V3(-0.040, 0.030, -0.006), V3(-0.006, 0.047, -0.024), 0.0150, 0.0125); u = S.melt(u, S.limb(p, V3(-0.006, 0.047, -0.024), V3(0.021, 0.034, -0.040), 0.0122, 0.0098), 0.005)       // thumb, across the fingers
+            return S.melt(d, u, 0.006)
         }
         var s = PersonShape.skin(rest + V3(-1.02, -0.10, -0.065), rest + V3(0.065, 0.075, 0.065), 0.0018, .skin, solid)
         for k in s.v.indices { s.v[k].bones = (0, 0); s.v[k].weight = 1 }
