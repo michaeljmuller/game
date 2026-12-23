@@ -135,7 +135,7 @@ func checkFooting() -> Bool {
 /// Lets the people walk for three minutes, and makes sure that planted feet stay still and on the sand, that legs
 /// do not stretch, and that nothing is in the way.
 func checkPeople(_ r: WalkRenderer, _ world: BeachWorld) -> Bool {
-    let away = V3(-90, 0, 0), all = r.people, w = Walker(world: world, ground: r.ground); var slide: Float = 0, gap: Float = 0, deep: Float = 0, stretch: Float = 0, hit = 0, low: Float = 9, last = all.map(\.planted), rest: Float = 9, ankles = [V3.zero, .zero]
+    let away = V3(-90, 0, 0), all = r.people, w = Walker(world: world, ground: r.ground); var hits: [String: Int] = [:], slide: Float = 0, gap: Float = 0, deep: Float = 0, stretch: Float = 0, hit = 0, low: Float = 9, last = all.map(\.planted), rest: Float = 9, ankles = [V3.zero, .zero]
     for _ in 0..<180 * 60 { for (k, p) in all.enumerated() {
         p.update(1 / 60, player: away); let now = p.planted
         for i in 0..<2 { if let a = now[i], let b = last[k][i] { slide = max(slide, length(a - b)) } }
@@ -143,8 +143,12 @@ func checkPeople(_ r: WalkRenderer, _ world: BeachWorld) -> Bool {
         for (t, h, f) in [(Bone.thighR, Bone.shinR, Bone.footR), (.thighL, .shinL, .footL)] { func at(_ b: Bone, _ j: Bone) -> V3 { let q = p.bones[b.rawValue] * SIMD4(PersonShape.joint(j), 1); return V3(q.x, q.y, q.z) }; stretch = max(stretch, length(at(t, h) - at(h, h)), length(at(h, f) - at(f, f))) }
         // While he walks, some part of the legs must always be on the move, or he seems to stop at each step.
         if k == 0 { let a = [Bone.footR, .footL].map { b -> V3 in let v = p.bones[b.rawValue] * SIMD4(PersonShape.joint(b), 1); return V3(v.x, v.y, v.z) }; if p.speed > 0.97 * p.pace { rest = min(rest, (length(a[0] - ankles[0]) + length(a[1] - ankles[1])) * 60) }; ankles = a }
-        last[k] = now; if w.blocked(p.pos) { hit += 1 }; low = min(low, r.ground(p.pos))
+        last[k] = now; if w.blocked(p.pos) { hit += 1 }
+        // No hand, foot, knee or hip may go into anything, not even into something low
+        if k == 0 { for b in [Bone.footR, .footL, .shinR, .shinL, .thighR, .thighL, .handR, .handL] { let q = p.bones[b.rawValue] * SIMD4(PersonShape.joint(b), 1); if r.obstacles.contains(V2(q.x, q.z)) { hit += 1; hits[String(format: "%.0f %.0f", q.x, q.z), default: 0] += 1 } } }
+        low = min(low, r.ground(p.pos))
     } }
+    if !hits.isEmpty { print("       touched at \(hits)") }
     let ok = slide < 0.001 && gap < 0.03 && deep < 0.05 && stretch < 0.01 && hit == 0 && low > 0.02 && all[0].turned > 2 && rest > 0.65
     print(String(format: "  %@ people: planted feet slide %.1f mm, are at most %.0f mm above and %.0f mm in the sand, legs stretch %.1f mm, %d turns, %d moments in the way of something, lowest sand %.2f m, feet never slower than %.2f m/s together", ok ? "ok  " : "FAIL", slide * 1000, gap * 1000, deep * 1000, stretch * 1000, all[0].turned, hit, low, rest)); return ok
 }
@@ -174,6 +178,7 @@ func peoplePortraits(_ r: WalkRenderer) {
     let q = r.people[0]; for k in 0..<6 { shot("step\(k)", 600, 1100, of: q, angle: 1.5, far: 4.5, from: 1.2, at: 0.95, fov: 28, move: true) }
     for k in 0..<2 { shot("seat-walk\(k)", 900, 900, of: q, angle: 2.8, far: 2.4, from: 1.0, at: 0.78, fov: 20, move: true) }
     if only.isEmpty || only.contains(where: { $0.hasPrefix("turn") }) { let n = q.turned; for _ in 0..<7200 where q.turned == n { for a in r.people { a.update(1 / 60, player: away) } }; for k in 0..<10 { shot("turn\(k)", 500, 900, of: q, angle: 1.5 - q.yaw, far: 5, from: 1.4, at: 0.9, fov: 26, move: true) } }
+    if only.isEmpty || only.contains("past0") { for _ in 0..<9000 where !(q.pos.y > -16.5 && q.pos.y < -15 && q.turned % 2 == 1) { for a in r.people { a.update(1 / 60, player: away) } }; for k in 0..<4 { shot("past\(k)", 900, 900, of: q, angle: 0.5, far: 6, from: 2.2, at: 0.7, fov: 34, move: true); for _ in 0..<25 { for a in r.people { a.update(1 / 60, player: away) } } } }
     shot("walk", 1600, 1000, of: q, angle: 0.4, far: 7, from: 1.7, at: 1.0, fov: 30, move: true)
 }
 

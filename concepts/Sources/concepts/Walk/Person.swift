@@ -20,13 +20,17 @@ final class Person {
     private var toTurn: Float = 0      // how much of the turn is left
     /// How rough the ground is here, as Footing defines it. Rough ground makes the steps uneven, slower, shorter and higher.
     private(set) var rough: Float = Footing.beach
+    /// Places that the middle of the body must stay out of.
+    private let blocked: (V2) -> Bool
+    /// How far the path bends to the side now, to go around something.
+    private var detour: Float = 0, bend: Float = 0
     private let footing: (V2) -> Float; private var stray = [V2.zero, .zero]
     var pace: Float { gait.pace * (1 - 0.28 * Footing.care(rough)) }
     var stride: Float { gait.stride * (1 - 0.16 * Footing.care(rough)) }
     private static let stance: Float = 0.61
 
-    init(_ job: Job, at p: V2, yaw: Float, seed: Int, gait: Gait = .load(), footing: @escaping (V2) -> Float = { _ in Footing.beach }, ground: @escaping (V2) -> Float) {
-        self.job = job; self.gait = gait; self.footing = footing; rough = footing(p); pos = p; self.yaw = yaw; self.ground = ground; r = RNG(seed); clock = r.next() * 50; height = ground(p)
+    init(_ job: Job, at p: V2, yaw: Float, seed: Int, gait: Gait = .load(), footing: @escaping (V2) -> Float = { _ in Footing.beach }, blocked: @escaping (V2) -> Bool = { _ in false }, ground: @escaping (V2) -> Float) {
+        self.blocked = blocked; self.job = job; self.gait = gait; self.footing = footing; rough = footing(p); pos = p; self.yaw = yaw; self.ground = ground; r = RNG(seed); clock = r.next() * 50; height = ground(p)
         bones = [M4](repeating: matrix_identity_float4x4, count: Bone.allCases.count); oldBones = bones
         feet = [Float(1), -1].map { s -> Foot in let q = p + Self.side(yaw) * (s * 0.117) + Self.front(yaw) * (s > 0 ? 0 : 0.065), a = yaw - s * 0.21; return Foot(at: q, from: q, yaw: a, fromYaw: a) }
         pose(player: V3(p.x + 50, 0, p.y)); oldBones = bones
@@ -45,14 +49,27 @@ final class Person {
         if case let .stroll(a, b, inland) = job {
             // Walks along the water, turns around at each end, and stops for someone in the way.
             let goal = ahead ? b : a; if abs(pos.y - goal) < 1.5 { ahead.toggle(); turned += 1 }
-            let to = Self.shoreline(pos.y + ((ahead ? b : a) > pos.y ? 2.5 : -2.5), inland) - pos; var turn = atan2f(-to.y, to.x) - yaw; turn -= (turn / (2 * .pi)).rounded() * 2 * .pi
-            let blocked = near < 1.7 && dot(you, Self.front(yaw)) > 0.2 * near
-            want = blocked ? 0 : pace * (1 - 0.45 * min(1, abs(turn) / 1.2))
+            let to = Self.shoreline(pos.y + ((ahead ? b : a) > pos.y ? 2.5 : -2.5), inland) - pos, aim = atan2f(-to.y, to.x)
+            look(aim); detour += (bend - detour) * min(1, dt * 4); var turn = aim + detour - yaw; turn -= (turn / (2 * .pi)).rounded() * 2 * .pi
+            let inWay = near < 1.7 && dot(you, Self.front(yaw)) > 0.2 * near
+            want = inWay ? 0 : pace * (1 - 0.45 * min(1, abs(turn) / 1.2))
             toTurn = turn; let turning = speed > 0.2 ? max(-1.25, min(1.25, turn * 1.8)) * min(1, speed / 0.5) : 0; spin += (turning - spin) * min(1, dt * 4); yaw += spin * dt
         }
         speed += (want - speed) * min(1, dt * 2.6); if want == 0 && speed < 0.03 { speed = 0 }
         pos += Self.front(yaw) * speed * dt
         step(dt); pose(player: player)
+    }
+    /// Finds the smallest bend in the path that leads past everything in the next few steps.
+    private func look(_ aim: Float) {
+        func room(_ a: Float) -> Float { let d = Self.front(a); var s: Float = 0.1; while s < 2.6 { if blocked(pos + d * s) { return s }; s += 0.1 }; return s }
+        var best: Float = 0, score: Float = -9
+        for k in -14...14 {
+            let a = Float(k) * 0.11, free = room(aim + a)
+            // Plenty of room comes first, then a small bend, then the bend that was chosen before, so that he does not hesitate
+            let value = free * 2 - abs(a) * 0.9 - abs(a - bend) * 0.5
+            if value > score { score = value; best = a }
+        }
+        bend = best
     }
     /// Moves the feet. A planted foot does not move at all; the other one swings to its next place.
     private func step(_ dt: Float) {

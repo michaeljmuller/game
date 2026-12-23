@@ -47,6 +47,8 @@ to start:
 - `Ferns.swift` makes the ferns, and the soft grass around rocks, logs and trees.
 - `Twigs.swift` draws the leaves and flowers.
 - `Life.swift` controls the animals.
+- `Obstacles.swift` is the map that a walking person uses to go around things. It includes
+  low things, which the player can step over. It covers only the path of the man.
 - `Person.swift` decides where the people walk and how they move. `PersonShape.swift` makes
   the body, the face and the clothes.
 - `Ambience.swift` makes the sound.

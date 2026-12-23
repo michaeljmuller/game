@@ -123,7 +123,7 @@ final class WalkRenderer {
             try rp("bake", "bakeVertex", "bakeFragment", [.rgba8Unorm, .rgba8Unorm]); try rp("finish", "fullVertex", "finishFragment", [.rgba16Float], depth: false)
             for n in ["cull", "contact", "applyContact", "shrink", "bakeSky"] { compute[n] = try d.makeComputePipelineState(function: lib.makeFunction(name: n)!) }
         } catch { fail("Shader error: \(error)") }
-        startPeople(); loadGround(); loadObjects(world); loadAnimals(); loadPeople(); life = Life(ground: { [unowned self] in self.ground($0) }); bakeSky()
+        startPeople(); loadGround(); loadObjects(world); loadAnimals(); loadObstacles(world); loadPeople(); life = Life(ground: { [unowned self] in self.ground($0) }); bakeSky()
     }
 
     private func texture(_ w: Int, _ h: Int, _ f: MTLPixelFormat, mips: Bool = false, layers: Int = 1, shared: Bool = false, target: Bool = false) -> MTLTexture {
@@ -379,10 +379,16 @@ final class WalkRenderer {
 
     // MARK: People
 
+    /// Everything near the path of the man who walks, and the same made wider by the room that his body and arms need.
+    private(set) var obstacles: Obstacles!, noGo: Obstacles!
+    private func loadObstacles(_ world: BeachWorld) {
+        obstacles = Obstacles(world: world, ground: { [unowned self] in self.ground($0) }) { q in q.y > -66 && q.y < 0 && abs(q.x - Person.shoreline(q.y, 3.6).x) < 8 }
+        noGo = obstacles.wider(0.45)
+    }
     /// One walks up and down the beach. The other stands near the start, to look at.
     lazy var people: [Person] = {
         let g: (V2) -> Float = { [unowned self] in self.ground($0) }, home = V2(1.6, -5.5)
-        return [Person(.stroll(from: -9, to: -58, inland: 3.6), at: Person.shoreline(-14, 3.6), yaw: .pi / 2, seed: 5, footing: { Footing.at($0, ground: g) }, ground: g), Person(.stand, at: home, yaw: atan2f(home.y, -home.x), seed: 8, ground: g)]
+        return [Person(.stroll(from: -9, to: -58, inland: 3.6), at: Person.shoreline(-20, 3.6), yaw: .pi / 2, seed: 5, footing: { Footing.at($0, ground: g) }, blocked: { [unowned self] in self.noGo.contains($0) || g($0) < 0.05 }, ground: g), Person(.stand, at: home, yaw: atan2f(home.y, -home.x), seed: 8, ground: g)]
     }()
     private struct PersonVertex { var p, n: MTLPackedFloat3; var aux: Float; var bones: SIMD4<UInt8> }
     private var personMesh: [(start: Int, count: Int, base: Int)] = [], personV: MTLBuffer!, personI: MTLBuffer!, personBufs: [MTLBuffer] = []
