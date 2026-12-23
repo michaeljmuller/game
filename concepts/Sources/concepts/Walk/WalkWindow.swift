@@ -97,7 +97,10 @@ import simd
     let app = NSApplication.shared, d = Delegate(); app.setActivationPolicy(.regular); app.delegate = d
     let menu = NSMenu(), item = NSMenuItem(), sub = NSMenu(); sub.addItem(withTitle: "Quit", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q"); item.submenu = sub; menu.addItem(item); app.mainMenu = menu
     let walker = Walker(world: world, ground: r.ground), view = GameView(r, walker, scale); d.view = view
-    let area = NSScreen.main?.visibleFrame ?? NSRect(x: 0, y: 0, width: 1600, height: 900), size = NSSize(width: area.width * 0.9, height: min(area.height * 0.9, area.width * 0.9 * 9 / 16))
+    // Two thirds of the width and height on a laptop's own display, and more on a separate display. The --window option changes it.
+    let screen = NSScreen.main, area = screen?.visibleFrame ?? NSRect(x: 0, y: 0, width: 1600, height: 900)
+    let id = screen?.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? CGDirectDisplayID, laptop = id.map { CGDisplayIsBuiltin($0) != 0 } ?? false
+    let share = CGFloat(windowShare > 0 ? min(100, max(20, windowShare)) : laptop ? 67 : 90) / 100, size = NSSize(width: (area.width * share).rounded(), height: (area.height * share).rounded())
     let w = NSWindow(contentRect: NSRect(x: area.midX - size.width / 2, y: area.midY - size.height / 2, width: size.width, height: size.height), styleMask: [.titled, .closable, .miniaturizable, .resizable], backing: .buffered, defer: false)
     w.title = "Island"; w.contentView = view; w.acceptsMouseMovedEvents = true; w.collectionBehavior = .fullScreenPrimary; w.isReleasedWhenClosed = false
     w.makeKeyAndOrderFront(nil); w.makeFirstResponder(view); app.activate(ignoringOtherApps: true)

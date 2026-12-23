@@ -27,6 +27,12 @@ terrain. The game saves the terrain in `concepts/out/cache` for later starts.
 
 To close the game, press Esc, then close the window.
 
+On a laptop's own display, the window opens at 67% of the width and height of the
+screen. On a separate display, it opens at 90%. To choose another size, add
+`--window` and a percentage from 20 to 100:
+
+    swift run -c release concepts walk --window 80
+
 ## Change something
 
 All code is in `concepts/Sources/concepts`. These files in `Walk` are good places
