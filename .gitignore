@@ -1,0 +1,10 @@
+.DS_Store
+.build/
+.swiftpm/
+DerivedData/
+xcuserdata/
+*.xcuserstate
+.env
+settings.local.json
+# Rendered images are reproducible from code
+concepts/out/

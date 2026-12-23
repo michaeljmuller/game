@@ -1,0 +1,325 @@
+#include <metal_stdlib>
+#include <metal_raytracing>
+using namespace metal;
+using namespace metal::raytracing;
+
+// All colors are linear Display P3.
+
+struct Uniforms {
+    float4 eye, right, up, fwd;      // fwd.w = tan(half vertical field of view), right.w = aspect
+    float4 keyDir, keyColor;         // main moonlight, from behind the camera
+    float4 lampPos, lampColor, lampDir;
+    float4 low, mid, high;           // aurora colors by altitude
+    float4 zenith, horizon, groundTint;  // groundTint biases aurora light on the ground
+    uint width, height, sampleBase, sampleCount;
+    float exposure, peak, bloom, aurora;
+};
+struct Vtx { packed_float3 p, n; float aux; };
+struct Inst { uint indexBase, vertexBase; float shade, angle; };
+
+// ---------- random numbers and noise ----------
+static uint pcg(thread uint &s) { s = s * 747796405u + 2891336453u; uint w = ((s >> ((s >> 28) + 4)) ^ s) * 277803737u; return (w >> 22) ^ w; }
+static float rnd(thread uint &s) { return float(pcg(s) >> 8) / 16777216.0; }
+static uint hashi(int3 p) { uint h = uint(p.x) * 0x8da6b343u ^ uint(p.y) * 0xd8163841u ^ uint(p.z) * 0xcb1ab31fu; h ^= h >> 13; h *= 0x5bd1e995u; h ^= h >> 15; return h; }
+static float h01(int3 p) { return float(hashi(p) & 0xffffff) / 16777215.0; }
+static float vnoise(float3 p) {
+    float3 f = floor(p), t = p - f; int3 i = int3(f);
+    t = t * t * t * (t * (t * 6 - 15) + 10);
+    float a = mix(mix(h01(i), h01(i + int3(1,0,0)), t.x), mix(h01(i + int3(0,1,0)), h01(i + int3(1,1,0)), t.x), t.y);
+    float b = mix(mix(h01(i + int3(0,0,1)), h01(i + int3(1,0,1)), t.x), mix(h01(i + int3(0,1,1)), h01(i + int3(1,1,1)), t.x), t.y);
+    return mix(a, b, t.z) * 2 - 1;
+}
+static float fbm(float3 p, int o) { float a = 0.5, s = 0; for (int i = 0; i < o; i++) { s += a * vnoise(p); p = p.zxy * 2.03 + 11.7; a *= 0.5; } return s; }
+
+// ---------- sky ----------
+static float3 dirFromUV(float2 uv) { float ph = (uv.x - 0.5) * 2 * M_PI_F, el = uv.y * M_PI_2_F; return float3(sin(ph) * cos(el), sin(el), -cos(ph) * cos(el)); }
+static float2 uvFromDir(float3 d) { return float2(atan2(d.x, -d.z) / (2 * M_PI_F) + 0.5, asin(clamp(d.y, 0.0, 1.0)) / M_PI_2_F); }
+
+// One folded curtain. Returns brightness at ground position p (units of 100 km).
+static float curtain(float2 p, float angle, float offset, float phase, float width, float alt, float rays) {
+    float c = cos(angle), s = sin(angle);
+    float u = p.x * c + p.y * s, v = -p.x * s + p.y * c;
+    float fold = 0.42 * sin(u * 0.9 + phase) + 0.20 * vnoise(float3(u * 1.7, phase, 0)) + 0.07 * vnoise(float3(u * 5.5, phase, 4));
+    float d = v - offset - fold;
+    float w = width * (1 + alt * 1.6);
+    float sheet = d > 0 ? exp(-d / (w * 2.8)) : exp(d / (w * 0.7));
+    float ray = 0.5 + 0.5 * vnoise(float3(u * rays, phase, 1));
+    ray = saturate(ray * (0.75 + 0.7 * vnoise(float3(u * rays * 3.3, phase, 2))));
+    ray = ray * ray * 1.9;
+    float patchy = smoothstep(-0.55, 0.5, vnoise(float3(u * 0.8, phase, 7)));
+    return sheet * mix(0.22, 1.0, ray) * mix(0.12, 1.0, patchy) * (0.7 + 0.6 * ray * alt);
+}
+
+kernel void bakeSky(texture2d<float, access::write> out [[texture(0)]], constant Uniforms &U [[buffer(0)]], uint2 g [[thread_position_in_grid]]) {
+    float2 uv = (float2(g) + 0.5) / float2(out.get_width(), out.get_height());
+    float3 d = dirFromUV(uv);
+    float3 sky = mix(U.horizon.rgb, U.zenith.rgb, pow(saturate(d.y), 0.45));
+    float3 sum = 0;
+    if (d.y > 0.015) {
+        const float R = 6371;
+        uint seed = g.x * 1973 + g.y * 9277;
+        const int N = 220;
+        float jitter = rnd(seed), last = 0;
+        for (int i = 0; i < N; i++) {
+            float k = (i + jitter) / N;
+            float alt = 96 + 230 * k * k;                       // finer steps near the sharp lower edge
+            float b = R * d.y, t = -b + sqrt(b * b + 2 * R * alt + alt * alt);
+            float dt = i == 0 ? 0 : t - last; last = t;
+            float2 p = d.xz * t / 100;
+            float a01 = (alt - 96) / 230;
+            float edge = smoothstep(96.0, 104.0, alt);
+            float3 c = U.low.rgb * exp(-pow((alt - 108) / 26, 2.0)) * 1.15
+                     + U.mid.rgb * 0.42 * exp(-pow((alt - 150) / 42, 2.0))
+                     + U.high.rgb * 0.36 * exp(-pow((alt - 215) / 62, 2.0));
+            float e = 0;
+            e += 1.00 * curtain(p, 0.42, -2.35, 1.3, 0.024, a01, 17);
+            e += 0.75 * curtain(p, 0.20, -3.9, 4.1, 0.040, a01, 12);
+            e += 0.55 * curtain(p, 0.75, -1.25, 7.7, 0.026, a01, 20);
+            sum += c * edge * e * min(dt, 40.0);
+        }
+        sum *= 0.052 * U.aurora * smoothstep(0.015, 0.12, d.y);
+    }
+    // Faint overall glow, so the sky between curtains is not black.
+    sky += U.low.rgb * 0.010 * U.aurora * exp(-abs(d.y - 0.3) * 3) * (d.z < 0 ? 1.0 : 0.5);
+    out.write(float4(sky + sum, 1), g);
+}
+
+static float3 stars(float3 d) {
+    float3 a = abs(d); float2 uv; int face;
+    if (a.x > a.y && a.x > a.z) { uv = d.yz / a.x; face = d.x > 0 ? 0 : 1; }
+    else if (a.y > a.z) { uv = d.xz / a.y; face = d.y > 0 ? 2 : 3; }
+    else { uv = d.xy / a.z; face = d.z > 0 ? 4 : 5; }
+    float3 c = 0;
+    for (int layer = 0; layer < 2; layer++) {
+        float S = layer == 0 ? 26 : 95;
+        float2 g = uv * S; int2 i = int2(floor(g));
+        int3 k = int3(i, face * 7 + layer * 91);
+        float2 o = 0.12 + 0.76 * float2(h01(k + int3(0, 0, 300)), h01(k + int3(0, 0, 600)));
+        float r = length(g - float2(i) - o) / S;
+        float m = h01(k + int3(0, 0, 900));
+        float mag = layer == 0 ? pow(m, 14.0) * 14 : pow(m, 9.0) * 1.1;
+        float t = h01(k + int3(0, 0, 1200));
+        float3 tint = t < 0.3 ? float3(1.0, 0.78, 0.55) : t < 0.6 ? float3(1.0, 0.96, 0.9) : float3(0.68, 0.82, 1.0);
+        c += tint * mag * exp(-r * r / (2 * 0.00030 * 0.00030));
+    }
+    return c * smoothstep(0.0, 0.12, d.y);
+}
+// A cratered moon lit from one side. Returns color and coverage.
+static float4 moon(float3 d, float3 c, float rad, float3 lit, float3 tint) {
+    float3 x = normalize(cross(float3(0, 1, 0), c)), y = cross(c, x);
+    float2 q = float2(dot(d, x), dot(d, y)) / rad;
+    float r2 = dot(q, q);
+    if (dot(d, c) < 0 || r2 > 1) return 0;
+    float3 n = float3(q, sqrt(1 - r2));
+    float l = smoothstep(-0.03, 0.35, dot(n, normalize(lit)));
+    float alb = 0.75 + 0.35 * fbm(n * 2.6 + rad * 900, 5) + 0.12 * fbm(n * 11, 3);
+    return float4(tint * alb * (l * 3.0), smoothstep(1.0, 0.98, r2));
+}
+constexpr sampler skyS(filter::linear, mip_filter::linear, s_address::repeat, t_address::clamp_to_edge);
+static float3 skyColor(float3 d, texture2d<float> sky, bool sharp, float3 tint) {
+    d.y = max(d.y, 0.0);
+    float3 a = sky.sample(skyS, uvFromDir(normalize(d)), level(sharp ? 0.0 : 5.0)).rgb;
+    // Artistic choice: the aurora lights the ground more strongly than it really would.
+    if (!sharp) a *= tint;
+    if (sharp) {
+        a += stars(d) / (1 + 5 * dot(a, float3(0.25, 0.6, 0.15)));
+        float4 m = moon(d, normalize(float3(-0.60, 0.40, -1)), 0.0165, float3(-0.35, -0.45, -0.25), float3(1.0, 0.93, 0.82));
+        a = mix(a, m.rgb + a, m.a);
+        m = moon(d, normalize(float3(-0.71, 0.345, -1)), 0.0070, float3(-0.35, -0.45, -0.25), float3(0.75, 0.88, 1.0));
+        a = mix(a, m.rgb + a, m.a);
+    }
+    return a;
+}
+
+// ---------- surfaces ----------
+static float3 bump(float3 p, float3 n, float scale, float amount, int oct) {
+    float e = 0.02 / scale; float3 q = p * scale; float es = e * scale;
+    float b = fbm(q, oct);
+    float3 g = float3(fbm(q + float3(es, 0, 0), oct), fbm(q + float3(0, es, 0), oct), fbm(q + float3(0, 0, es), oct)) - b;
+    g /= es; g -= n * dot(g, n);
+    return normalize(n - g * amount);
+}
+struct Surf { float3 albedo, n, emit; float translucent; int mat; bool snowy; };
+
+static void rockLook(float3 p, thread Surf &s, float dist, float scale) {
+    float3 q = p * scale;
+    float strata = vnoise(float3(q.x * 0.05, q.y * 0.35 + 2.2 * fbm(q * 0.04, 3), q.z * 0.05));
+    float grain = fbm(q * 1.7, 5);
+    float3 c = mix(float3(0.075, 0.08, 0.095), float3(0.20, 0.175, 0.16), saturate(0.5 + 0.55 * strata));
+    c *= 0.8 + 0.7 * grain;
+    s.albedo = clamp(c, 0.02, 0.5);
+    s.n = bump(p, s.n, 0.16 * scale, 0.75, 5);
+    if (dist < 400) s.n = bump(p, s.n, 3.0 * scale, 0.35, 4);
+}
+static void snowLook(float3 p, thread Surf &s, float dist) {
+    s.albedo = float3(0.86, 0.90, 0.95); s.snowy = true;
+    if (dist < 60) s.n = bump(p, s.n, 22, 0.10, 3);
+    if (dist < 400) s.n = bump(p, s.n, 1.6, 0.05, 3);
+}
+
+static float3 cosineDir(float3 n, thread uint &s) {
+    float z = rnd(s) * 2 - 1, a = rnd(s) * 2 * M_PI_F, r = sqrt(1 - z * z);
+    return normalize(n + float3(r * cos(a), r * sin(a), z) * 0.9995);
+}
+
+kernel void trace(texture2d<float, access::read_write> acc [[texture(0)]],
+                  texture2d<float> sky [[texture(1)]],
+                  constant Uniforms &U [[buffer(0)]],
+                  device const Vtx *V [[buffer(1)]], device const uint *I [[buffer(2)]], device const Inst *N [[buffer(3)]],
+                  instance_acceleration_structure as [[buffer(4)]],
+                  uint2 g [[thread_position_in_grid]]) {
+    intersector<triangle_data, instancing> isect, shadow;
+    isect.assume_geometry_type(geometry_type::triangle); isect.force_opacity(forced_opacity::opaque);
+    shadow.assume_geometry_type(geometry_type::triangle); shadow.force_opacity(forced_opacity::opaque);
+    shadow.accept_any_intersection(true);
+    float3 total = 0;
+    for (uint k = 0; k < U.sampleCount; k++) {
+        uint seed = (g.x + g.y * U.width) * 9781u + (U.sampleBase + k) * 26699u + 7u; pcg(seed); pcg(seed);
+        // Slightly wider than a pixel, for a clean edge without blur.
+        float2 jit = (float2(rnd(seed), rnd(seed)) + float2(rnd(seed), rnd(seed)) - 1) * 0.75 + 0.5;
+        float2 ndc = ((float2(g) + jit) / float2(U.width, U.height) * 2 - 1) * float2(U.right.w, -1) * U.fwd.w;
+        ray r; r.origin = U.eye.xyz; r.direction = normalize(U.fwd.xyz + U.right.xyz * ndc.x + U.up.xyz * ndc.y);
+        r.min_distance = 0.01; r.max_distance = 30000;
+        float3 thr = 1, col = 0; bool sharp = true; float travelled = 0; bool under = false;
+        for (int bounce = 0; bounce < 5; bounce++) {
+            auto h = isect.intersect(r, as, 3);
+            if (h.type == intersection_type::none) { col += thr * skyColor(r.direction, sky, sharp, U.groundTint.rgb); break; }
+            float3 p = r.origin + r.direction * h.distance;
+            if (under) thr *= exp(-h.distance * float3(0.55, 0.16, 0.12));
+            Inst in = N[h.instance_id];
+            uint3 ix = uint3(I[in.indexBase + h.primitive_id * 3], I[in.indexBase + h.primitive_id * 3 + 1], I[in.indexBase + h.primitive_id * 3 + 2]) + in.vertexBase;
+            Vtx a = V[ix.x], b = V[ix.y], c = V[ix.z];
+            float2 bc = h.triangle_barycentric_coord;
+            float3 ln = float3(a.n) * (1 - bc.x - bc.y) + float3(b.n) * bc.x + float3(c.n) * bc.y;
+            float3 lp = float3(a.p) * (1 - bc.x - bc.y) + float3(b.p) * bc.x + float3(c.p) * bc.y;
+            // Instances only use rotation about the vertical axis and uniform scale.
+            float ca = cos(in.angle), sa = sin(in.angle);
+            float3 n = normalize(float3(ln.x * ca + ln.z * sa, ln.y, -ln.x * sa + ln.z * ca));
+            if (dot(n, r.direction) > 0) n = -n;
+            int mat = int(a.aux); float shade = fract(a.aux) / 0.98;
+            travelled += h.distance;
+
+            // Thin air lit by the sky. Keeps far ridges separate from near ones.
+            if (sharp && !under) {
+                float dens = 1 - exp(-h.distance * 0.00004);
+                float3 hz = sky.sample(skyS, uvFromDir(normalize(float3(r.direction.x, 0.16, r.direction.z))), level(6.0)).rgb;
+                col += thr * hz * dens * 0.6; thr *= 1 - dens;
+            }
+
+            if (mat == 1) {                                     // lake
+                float fade = 1 / (1 + h.distance * 0.012);
+                float2 w = p.xz;
+                float amp = 0.0045 * fade + 0.0007;
+                float breeze = 0.35 + 0.9 * smoothstep(-0.1, 0.4, vnoise(float3(w * float2(0.012, 0.03), 5)));
+                float2 gr = float2(vnoise(float3(w * float2(0.9, 1.9), 1)), vnoise(float3(w * float2(0.8, 2.3), 2)))
+                          + 0.5 * float2(vnoise(float3(w * float2(3.1, 5.3), 3)), vnoise(float3(w * float2(2.7, 6.1), 4)));
+                float3 wn = normalize(float3(gr.x * amp * breeze * 0.6, 1, gr.y * amp * breeze));
+                bool below = r.direction.y > 0;
+                if (below) { r.origin = p; under = false; r.min_distance = 0.002; continue; }
+                float cosi = saturate(dot(-r.direction, wn));
+                float F = 0.02 + 0.98 * pow(1 - cosi, 5.0);
+                r.origin = p; r.min_distance = 0.002;
+                if (rnd(seed) < F) { r.direction = reflect(r.direction, wn); r.direction.y = abs(r.direction.y); }
+                else { r.direction = refract(r.direction, wn, 1 / 1.333); under = true; }
+                r.direction = normalize(r.direction);
+                continue;
+            }
+
+            Surf s; s.albedo = 0.5; s.n = n; s.emit = 0; s.translucent = 0; s.mat = mat; s.snowy = false;
+            switch (mat) {
+            case 0: {
+                float wob = fbm(p * 0.012, 4) * 0.22 + fbm(p * 0.11, 3) * 0.12;
+                float cover = smoothstep(0.50, 0.57, n.y + wob + smoothstep(500.0, 1300.0, p.y) * 0.06);
+                bool wet = p.y < 0.12 + 0.12 * vnoise(p * 1.4);
+                if (!wet && (cover > rnd(seed) || h.distance < 300)) snowLook(p, s, travelled);
+                else { rockLook(p, s, travelled, wet ? 4.0 : 1.0); if (wet) s.albedo *= 0.45; }
+                break; }
+            case 2: s.albedo = mix(float3(0.018, 0.05, 0.026), float3(0.045, 0.10, 0.04), shade) * (0.8 + 0.5 * in.shade); s.translucent = 0.3; break;
+            case 3: s.albedo = float3(0.10, 0.07, 0.05) * (0.7 + 0.8 * fbm(lp * float3(22, 3, 22), 3)); s.n = bump(p, n, 14, 0.5, 3); break;
+            case 4: snowLook(p, s, travelled); break;
+            case 5: {
+                float up = n.y + 0.28 * fbm(p * 2.3, 4);
+                if (up > 0.62 && p.y > 0.12) snowLook(p, s, travelled);
+                else { rockLook(p + in.shade * 50, s, travelled, 4.0); if (p.y < 0.10) s.albedo *= 0.4; }
+                break; }
+            case 6: {
+                float g1 = fbm(lp * float3(1.2, 26, 26), 4), g2 = vnoise(lp * float3(3, 90, 90));
+                s.albedo = mix(float3(0.075, 0.05, 0.036), float3(0.24, 0.17, 0.12), shade) * (1 + 0.8 * g1 + 0.25 * g2);
+                s.n = bump(lp, n, 9, 0.18, 3); s.n = dot(s.n, n) > 0 ? normalize(mix(n, s.n, 0.5)) : n;
+                break; }
+            case 7: { float fl = 0.75 + 0.35 * vnoise(lp * 3.0); s.emit = U.lampColor.rgb * U.lampColor.w * fl; s.albedo = 0; break; }
+            case 8: s.albedo = float3(0.06, 0.055, 0.05); break;
+            }
+            if (mat == 7) { if (sharp) col += thr * s.emit; break; }  // its light on other things is sampled directly
+            if (dot(s.n, -r.direction) < 0.02) s.n = normalize(s.n - r.direction * (0.03 + abs(dot(s.n, r.direction))));
+
+            // Sparse ice glints that catch the sky, only close to the camera.
+            if (s.snowy && sharp && travelled < 45) {
+                int3 cell = int3(floor(p * 150));
+                float q = h01(cell);
+                if (q > 0.9975) {
+                    float3 m = normalize(n + 0.9 * (float3(h01(cell + 11), h01(cell + 23), h01(cell + 37)) * 2 - 1));
+                    float3 rd = reflect(r.direction, m);
+                    if (rd.y > 0) col += thr * skyColor(rd, sky, false, U.groundTint.rgb) * 1.3;
+                }
+            }
+            float3 org = p + n * (0.0015 + travelled * 2e-5);
+            thr *= s.albedo;
+
+            // Moonlight.
+            {
+                float3 L = normalize(U.keyDir.xyz + 0.012 * (float3(rnd(seed), rnd(seed), rnd(seed)) * 2 - 1));
+                float nl = dot(s.n, L);
+                float lit = nl > 0 ? nl : -nl * s.translucent;
+                if (lit > 0) {
+                    ray sr(org + (nl < 0 ? -n * 0.004 : 0), L, 0.001, 12000);
+                    if (shadow.intersect(sr, as, 1).type == intersection_type::none) col += thr * U.keyColor.rgb * lit;
+                }
+            }
+            // Lamp in the window, sampled as a small area light.
+            {
+                float3 lp2 = U.lampPos.xyz + float3(U.lampDir.z, 0, -U.lampDir.x) * ((rnd(seed) - 0.5) * 1.2) + float3(0, (rnd(seed) - 0.5) * 1.1, 0);
+                float3 to = lp2 - p; float d2 = dot(to, to);
+                if (d2 < 120 * 120) {
+                    float dl = sqrt(d2); float3 L = to / dl;
+                    float facing = saturate(dot(-L, U.lampDir.xyz) + 0.12);
+                    float nl = saturate(dot(s.n, L));
+                    if (nl * facing > 0) {
+                        ray sr(org, L, 0.001, dl - 0.05);
+                        if (shadow.intersect(sr, as, 1).type == intersection_type::none)
+                            col += thr * U.lampColor.rgb * U.lampPos.w * nl * facing / (d2 + 0.4);
+                    }
+                }
+            }
+            sharp = false; under = under && p.y < 0;
+            r.origin = org; r.direction = cosineDir(s.n, seed); r.min_distance = 0.001;
+            if (dot(r.direction, n) < 0) { if (s.translucent > 0) r.origin = p - n * 0.003; else r.direction = reflect(r.direction, n); }
+            if (bounce >= 2) { float q = clamp(max3(thr.x, thr.y, thr.z), 0.05, 0.95); if (rnd(seed) > q) break; thr /= q; }
+        }
+        total += min(col, 40.0);
+    }
+    float4 prev = U.sampleBase == 0 ? 0 : acc.read(g);
+    acc.write(prev + float4(total, U.sampleCount), g);
+}
+
+// ---------- finishing ----------
+kernel void resolve(texture2d<float> acc [[texture(0)]], texture2d<float, access::write> out [[texture(1)]], uint2 g [[thread_position_in_grid]]) {
+    float4 a = acc.read(g); out.write(float4(a.rgb / a.a, 1), g);
+}
+kernel void grade(texture2d<float> src [[texture(0)]], texture2d<float> b0 [[texture(1)]], texture2d<float> b1 [[texture(2)]], texture2d<float> b2 [[texture(3)]],
+                  texture2d<float, access::write> out [[texture(4)]], constant Uniforms &U [[buffer(0)]], uint2 g [[thread_position_in_grid]]) {
+    float3 c = src.read(g).rgb;
+    float3 glow = b0.read(g).rgb * 0.5 + b1.read(g).rgb * 0.3 + b2.read(g).rgb * 0.2;
+    c = mix(c, glow, U.bloom) * U.exposure;
+    // Contrast around middle grey, on brightness only so colors stay clean.
+    float l = max(dot(c, float3(0.229, 0.692, 0.079)), 1e-5);
+    c *= pow(l / 0.18, 0.38);
+    l = dot(c, float3(0.229, 0.692, 0.079));
+    c = max(l + (c - l) * 1.14, 0.0);
+    // Roll off towards the display's peak. Very bright tones lose a little color.
+    float m = max3(c.r, c.g, c.b) + 1e-6;
+    float t = U.peak * (1 - exp(-m / U.peak));
+    float3 hue = c / m;
+    c = mix(hue, float3(1), 0.55 * smoothstep(0.9, 5.0, m / U.peak)) * t;
+    out.write(float4(c, 1), g);
+}

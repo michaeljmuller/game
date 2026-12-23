@@ -1,0 +1,20 @@
+# Island game
+
+An original survival and building game for Mac, iPhone and iPad. Read docs/design.md first.
+
+Rules
+- Swift and Metal only. No game engine, third-party code or third-party assets. Ask before
+  making an exception.
+- The game, its name, island, story, art and music are original. Other works inform mood only.
+- Build directly on the Mac with Xcode. This is an agreed exception to the containers-only
+  rule, because Apple's SDKs do not work in Linux containers. Install nothing else.
+- Game rules go in a Swift package with no Apple-only imports, so a Linux server can run
+  them later.
+- Never require hardware ray tracing in the game. The concept renderer may use it.
+- Never reveal story secrets in chat, docs, commit messages or shared screenshots.
+- Everything must be runnable by script, for tests and screenshots.
+- Commit at milestones. Never push.
+
+Concept art
+- cd concepts && swift run -c release concepts <scene>
+- Images are written to concepts/out, which is not tracked.
