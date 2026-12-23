@@ -27,6 +27,7 @@ terrain. The game saves the terrain in `concepts/out/cache` for later starts.
     Mouse button    strike a tree. Hold it to strike again and again
     E               pick up a log
     P               pause, and continue
+    T               stop the sun where it is, and let it move again
     C               save a picture on the Desktop and copy it to the clipboard
     -  =            sharpness: 50%, 67% or 100% of full resolution
     Esc             release the mouse
@@ -69,6 +70,8 @@ The other important files are:
 - `../rules` is a separate package with the rules: how many blows a tree takes, what it
   leaves behind, when it grows back, and what is saved. It uses nothing from Apple, so that a
   Linux server can run it later. To test it, run `swift test` in that folder.
+- `Walk/Heavens.swift` holds the paths of the sun and the moons, and the colors of the sky at
+  each hour. The first start after a change to the clouds takes a few seconds longer.
 - `Walk/Woods.swift` shows what the rules decide: trees that shudder, fall and break.
 - `Walk/Timber.swift` makes the stumps and logs from the shapes of the trees.
 - `Walk/Hands.swift` holds the shape and the movement of the hand and the axe.
@@ -101,12 +104,15 @@ Run each command from the `concepts` folder, after
 - `walk check` tests walking, collisions, animals, people and plant detail, and makes sure that
   no stone, log or rock floats.
 - `walk wood` saves pictures of the hand, the axe, a falling tree and its logs.
+- `walk day` saves pictures of four places at eight hours of the day. Names after the command
+  limit it, such as `walk day sea forest`.
 - `walk play` opens the window and plays by itself for less than 30 seconds. It cuts a tree,
   takes a log, saves a picture and pauses. Do not touch the mouse. Every line must say `ok`.
 - `walk approach` measures how much the picture jumps when detail appears.
 - `walk shots` saves a picture from each test view. Names after the command limit
   it to some views, such as `walk shots start sea mounds`.
-- `walk bench` measures the drawing time for each frame. Close the game first,
+- `walk bench` measures the drawing time for each frame, over one whole day. With `still`
+  after it, the sun does not move. Close the game first,
   because a second copy makes the result too high.
 - `walk shimmer` measures the flicker of distant water.
 - `walk trees` looks at the same trees from 14 to 420 metres away, from the sunny side

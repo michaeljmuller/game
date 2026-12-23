@@ -104,6 +104,8 @@ final class WalkRenderer {
         depthOn = ds(.greater, true); depthSky = ds(.greaterEqual, false); depthOff = ds(.always, false); depthShadow = ds(.lessEqual, true)
         do {
             let src = try ["scene", "walk"].map { try String(contentsOf: Bundle.module.url(forResource: $0, withExtension: "metal", subdirectory: "Shaders")!, encoding: .utf8) }.joined(separator: "\n")
+            // Only the parts that shape the clouds, so that other changes keep the stored ones
+            cloudSource = (src.components(separatedBy: "static float3 daySky").first ?? src) + (src.components(separatedBy: "kernel void bakeClouds").last?.components(separatedBy: "static float3 heavens").first ?? "")
             let lib = try d.makeLibrary(source: src, options: nil)
             func rp(_ name: String, _ v: String, _ f: String?, _ colors: [MTLPixelFormat], depth: Bool = true, fading: Bool = false, cut: Bool = false) throws {
                 var on = fading, holes = cut; let k = MTLFunctionConstantValues(); k.setConstantValue(&on, type: .bool, index: 0); k.setConstantValue(&holes, type: .bool, index: 1)
@@ -122,9 +124,9 @@ final class WalkRenderer {
             try rp("held", "heldVertex", "objFragment", g); try rp("bit", "bitVertex", "bitFragment", g)
             try rp("sky", "fullVertex", "skyFragment", g); try rp("sea", "seaVertex", "seaFragment", g, depth: false); try rp("shadow", "shadowVertex", nil, [])
             try rp("bake", "bakeVertex", "bakeFragment", [.rgba8Unorm, .rgba8Unorm]); try rp("finish", "fullVertex", "finishFragment", [.rgba16Float], depth: false)
-            for n in ["cull", "contact", "applyContact", "shrink", "bakeSky"] { compute[n] = try d.makeComputePipelineState(function: lib.makeFunction(name: n)!) }
+            for n in ["cull", "contact", "applyContact", "shrink", "bakeClouds", "smallSky"] { compute[n] = try d.makeComputePipelineState(function: lib.makeFunction(name: n)!) }
         } catch { fail("Shader error: \(error)") }
-        startPeople(); loadGround(); loadObjects(world); loadAnimals(); loadObstacles(world); loadPeople(); loadHeld(); life = Life(ground: { [unowned self] in self.ground($0) }); bakeSky()
+        startPeople(); loadGround(); loadObjects(world); loadAnimals(); loadObstacles(world); loadPeople(); loadHeld(); life = Life(ground: { [unowned self] in self.ground($0) }); bakeClouds()
     }
 
     private func texture(_ w: Int, _ h: Int, _ f: MTLPixelFormat, mips: Bool = false, layers: Int = 1, shared: Bool = false, target: Bool = false) -> MTLTexture {
@@ -418,19 +420,38 @@ final class WalkRenderer {
         contact = texture(N, N, .r8Unorm, shared: true); contact.replace(region: MTLRegionMake2D(0, 0, N, N), mipmapLevel: 0, withBytes: b, bytesPerRow: N)
     }
 
-    private func bakeSky() {
-        look.day = 1; look.groundTint = SIMD4(1, 1, 1, 0); look.pad0 = 1; look.pad1 = 1      // the station is not parked in this sky
-        look.keyDir = SIMD4(normalize(V3(-0.72, 0.62, 0.42)), 0); look.keyColor = SIMD4(2.55, 2.28, 1.86, 0)
-        look.zenith = SIMD4(0.014, 0.108, 0.52, 0); look.horizon = SIMD4(0.34, 0.62, 0.95, 0)
-        look.exposure = 0.66; look.contrast = 0.22; look.bloom = 0.05; look.peak = 1
-        sky = texture(8192, 2048, .rgba16Float, mips: true)
-        for strip in Swift.stride(from: 0, to: 2048, by: 256) {
-            var u = look; u.sampleBase = UInt32(strip)
-            now { cb in let e = cb.makeComputeCommandEncoder()!; e.setComputePipelineState(compute["bakeSky"]!); e.setTexture(sky, index: 0); e.setBytes(&u, length: MemoryLayout<Uniforms>.stride, index: 0)
-                e.dispatchThreads(MTLSize(width: 8192, height: 256, depth: 1), threadsPerThreadgroup: MTLSize(width: 8, height: 8, depth: 1)); e.endEncoding() }
+    /// The time of day, from 0 to 24. The sun, the moons, the sky and the shadows follow it.
+    var hour: Float = 14.93
+    var night: Float { heavens.night.x }
+    private var cloudSource = "", skyAt: Float = -1, lastHour: Float = 14.93, clouds: MTLTexture!, heavens = Heavens()
+    private func bakeClouds() {
+        look.day = 1; look.contrast = 0.22; look.bloom = 0.05; look.peak = 1; setHour(); cascadeEye = cascadeEye.map { _ in V3(9e9, 0, 0) }
+        clouds = texture(8192, 2048, .rgba8Unorm, mips: true, layers: 3); sky = texture(2048, 512, .rgba16Float, mips: true)
+        var L = Heavens.baked.map { v4(Heavens.onPath($0)) }
+        // This takes seconds, so the result is kept for the next start. A change of the cloud shaders makes a new one.
+        var mark: UInt64 = 1469598103934665603; for b in cloudSource.utf8 { mark = (mark ^ UInt64(b)) &* 1099511628211 }; for a in L { for k in 0..<3 { mark = (mark ^ UInt64(a[k].bitPattern)) &* 1099511628211 } }
+        let dir = out.appendingPathComponent("cache"), file = dir.appendingPathComponent("clouds-\(String(mark, radix: 16)).bin"), row = 8192 * 4, size = row * 2048 * 3, whole = MTLRegionMake2D(0, 0, 8192, 2048), kept = dev.makeBuffer(length: size)!
+        func copy(_ save: Bool) { now { cb in let e = cb.makeBlitCommandEncoder()!; for s in 0..<3 {
+            if save { e.copy(from: clouds, sourceSlice: s, sourceLevel: 0, sourceOrigin: MTLOrigin(), sourceSize: whole.size, to: kept, destinationOffset: s * size / 3, destinationBytesPerRow: row, destinationBytesPerImage: size / 3) }
+            else { e.copy(from: kept, sourceOffset: s * size / 3, sourceBytesPerRow: row, sourceBytesPerImage: size / 3, sourceSize: whole.size, to: clouds, destinationSlice: s, destinationLevel: 0, destinationOrigin: MTLOrigin()) }
+        }; e.endEncoding() } }
+        if let d = try? Data(contentsOf: file, options: .mappedIfSafe), d.count == size {
+            d.withUnsafeBytes { kept.contents().copyMemory(from: $0.baseAddress!, byteCount: size) }; copy(false)
+        } else {
+        for strip in Swift.stride(from: 0, to: 2048, by: 128) {
+            var k = UInt32(strip)
+            now { cb in let e = cb.makeComputeCommandEncoder()!; e.setComputePipelineState(compute["bakeClouds"]!); e.setTexture(clouds, index: 0); e.setBytes(&L, length: 16 * L.count, index: 0); e.setBytes(&k, length: 4, index: 1)
+                e.dispatchThreads(MTLSize(width: 8192, height: 128, depth: 1), threadsPerThreadgroup: MTLSize(width: 8, height: 8, depth: 1)); e.endEncoding() }
         }
-        mipmap([sky])
-        shadowMap = texture(shadowSize, shadowSize, .depth32Float, layers: 4)
+        copy(true); for old in (try? FileManager.default.contentsOfDirectory(at: dir, includingPropertiesForKeys: nil)) ?? [] where old.lastPathComponent.hasPrefix("clouds-") { try? FileManager.default.removeItem(at: old) }
+        try? Data(bytesNoCopy: kept.contents(), count: size, deallocator: .none).write(to: file, options: .atomic)
+        }
+        mipmap([clouds]); shadowMap = texture(shadowSize, shadowSize, .depth32Float, layers: 4)
+    }
+    /// True if the light moved since the last frame.
+    @discardableResult private func setHour() -> Bool {
+        let (h, l) = Heavens.at(hour, before: lastHour); heavens = h; look.keyDir = v4(l.dir); look.keyColor = v4(l.color); look.exposure = 0.66 * l.exposure; look.lampColor = v4(l.level); look.milky = h.night.x
+        let moved = hour != lastHour; if min(abs(hour - lastHour), 24 - abs(hour - lastHour)) > 0.2 { refreshShadows() }; lastHour = hour; return moved
     }
 
     // MARK: People
@@ -542,12 +563,14 @@ final class WalkRenderer {
         F.cascade = SIMD4(cascadeHalf[0], cascadeHalf[1], cascadeHalf[2], cascadeHalf[3])
         F.patchBox = SIMD4(land.patchMin.x, land.patchMin.y, 1 / land.patchSize, Float(fineN)); F.farBox = SIMD4(land.origin.x, land.origin.y, 1 / land.size, Float(land.n)); F.canopyBox = SIMD4(canopyMin.x, canopyMin.y, 1 / canopySize, 1024)
 
-        // Near shadows follow every frame. Far ones are redrawn only after walking some distance, because the sun is still.
+        // Near shadows follow every frame. While the sun moves, the others take turns, one every second frame.
+        // While it is still, far ones are redrawn only after walking some distance.
+        let moved = setHour(), turn = [1, 0, 2, 0, 1, 0, 3, 0][frameNo % 8]
         let L = V3(look.keyDir.x, look.keyDir.y, look.keyDir.z), sx = normalize(cross(V3(0, 1, 0), L)), sy = cross(L, sx)
         var fresh: [Int] = [], budget = 1
         for c in 0..<4 {
             let half = cascadeHalf[c], first = cascadeEye[c].x > 1e8
-            if c > 0 { guard first || ((length(cam.eye - cascadeEye[c]) > half * 0.05 || (c == 1 && frameNo % 3 == 0)) && budget > 0) else { continue }; if !first { budget -= 1 } }
+            if c > 0 { guard first || (moved ? c == turn : (length(cam.eye - cascadeEye[c]) > half * 0.05 || (c == 1 && frameNo % 3 == 0)) && budget > 0) else { continue }; if !first && !moved { budget -= 1 } }
             let texel = half * 2 / Float(shadowSize), cx = (dot(sx, cam.eye) / texel).rounded() * texel, cy = (dot(sy, cam.eye) / texel).rounded() * texel, deepness: Float = half + 420
             cascadeM[c] = M4(rows: [SIMD4(sx / half, -cx / half), SIMD4(sy / half, -cy / half), SIMD4(-L / (2 * deepness), dot(L, cam.eye) / (2 * deepness) + 0.5), SIMD4(0, 0, 0, 1)])
             cascadeEye[c] = cam.eye; fresh.append(c)
@@ -565,6 +588,10 @@ final class WalkRenderer {
         } }
         let cp = MTLComputePassDescriptor()
         if let i = stage("choose") { let a = cp.sampleBufferAttachments[0]!; a.sampleBuffer = samples; a.startOfEncoderSampleIndex = i; a.endOfEncoderSampleIndex = i + 1 }
+        if skyAt != hour {
+            skyAt = hour; let k = cb.makeComputeCommandEncoder()!; k.setComputePipelineState(compute["smallSky"]!); k.setTexture(sky, index: 0); k.setTexture(clouds, index: 1); k.setBytes(&heavens, length: MemoryLayout<Heavens>.stride, index: 0)
+            k.dispatchThreads(MTLSize(width: sky.width, height: sky.height, depth: 1), threadsPerThreadgroup: MTLSize(width: 8, height: 8, depth: 1)); k.endEncoding(); let b = cb.makeBlitCommandEncoder()!; b.generateMipmaps(for: sky); b.endEncoding()
+        }
         let ce = cb.makeComputeCommandEncoder(descriptor: cp)!
         ce.setComputePipelineState(compute["cull"]!); ce.setBuffer(placed, offset: 0, index: 0); ce.setBuffer(kindBuf, offset: 0, index: 1); ce.setBuffer(args, offset: 0, index: 3); ce.setBuffer(idBuf, offset: 0, index: 4)
         func cull(_ c: CullData) { var c = c; c.count = UInt32(placedCount); ce.setBytes(&c, length: MemoryLayout<CullData>.stride, index: 2); ce.dispatchThreads(MTLSize(width: placedCount, height: 1, depth: 1), threadsPerThreadgroup: MTLSize(width: 64, height: 1, depth: 1)) }
@@ -603,7 +630,7 @@ final class WalkRenderer {
         e.setRenderPipelineState(render["ground"]!); e.setFragmentTexture(course, index: 9); e.setFragmentTexture(contact, index: 10); e.setVertexBuffer(grid, offset: 0, index: 1); e.setVertexTexture(nearH, index: 0); e.setVertexTexture(farH, index: 1); e.setFragmentTexture(nearN, index: 2); e.setFragmentTexture(farN, index: 3)
         if !off.contains("ground") { e.drawIndexedPrimitives(type: .triangle, indexCount: gridCount, indexType: .uint32, indexBuffer: gridIdx, indexBufferOffset: 0, instanceCount: 1, baseVertex: 0, baseInstance: 0)
         e.drawIndexedPrimitives(type: .triangle, indexCount: ringCount, indexType: .uint32, indexBuffer: ringIdx, indexBufferOffset: 0, instanceCount: 9, baseVertex: 0, baseInstance: 1) }
-        e.setRenderPipelineState(render["sky"]!); e.setDepthStencilState(depthSky); e.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: 3)
+        e.setRenderPipelineState(render["sky"]!); e.setFragmentTexture(clouds, index: 0); e.setFragmentBytes(&heavens, length: MemoryLayout<Heavens>.stride, index: 2); e.setDepthStencilState(depthSky); e.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: 3)
         e.endEncoding()
 
         func pass(_ name: String, _ tex: [MTLTexture], _ W: Int, _ H: Int) {

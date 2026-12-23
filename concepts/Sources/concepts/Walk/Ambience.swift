@@ -3,6 +3,8 @@ import simd
 
 /// Gentle waves, a soft breeze, birds and footsteps, all made from noise and sine waves as they play.
 final class Ambience {
+    /// 0 by day and 1 at night. Birds sleep then, and crickets sing.
+    var night: Float = 0
     // Set by the game each frame, read by the audio thread.
     var shore: Float = 0, forest: Float = 0, brook: Float = 0, time: Float = 0
     private var stepWanted = 0, stepDone = 0, stepWet = false
@@ -85,8 +87,16 @@ final class Ambience {
                 if q.age > 0 && q.age < q.length {
                     let u = q.age / q.length, f = q.f0 + (q.f1 - q.f0) * u + 180 * sinf(q.age * q.wobble * 6.283)
                     birds[k].phase += f * dt; if birds[k].phase > 1 { birds[k].phase -= 1 }
-                    let e = sinf(u * .pi), s = (sinf(birds[k].phase * 6.2832) + 0.18 * sinf(birds[k].phase * 12.566)) * e * e * q.gain * (0.25 + 0.75 * forest)
+                    let e = sinf(u * .pi), s = (sinf(birds[k].phase * 6.2832) + 0.18 * sinf(birds[k].phase * 12.566)) * e * e * q.gain * (0.25 + 0.75 * forest) * (1 - night)
                     l += s * (1 - q.pan * 0.8); r += s * (0.2 + q.pan * 0.8)
+                }
+            }
+            if night > 0.01 {
+                // Three crickets, each with its own pitch and pace. A song is three quick pulses and a rest.
+                for k in 0..<3 {
+                    let f = Float(k), beat = (t * (1.9 + 0.23 * f) + f * 0.37).truncatingRemainder(dividingBy: 1), pulse = beat * 9; if pulse > 3 { continue }
+                    let u = pulse - floorf(pulse), s = sinf(t.truncatingRemainder(dividingBy: 1) * 6.2832 * (4100 + 310 * f)) * sinf(u * .pi) * 0.010 * night * (0.35 + 0.65 * forest) * (0.6 + 0.4 * sinf(t * (0.21 + 0.06 * f) + f))
+                    l += s * (0.4 + 0.3 * f); r += s * (1.0 - 0.3 * f)
                 }
             }
             if stepEnv > 0.001 { stepEnv *= stepWet ? 0.99982 : 0.9996; stepLow += (a - stepLow) * (stepWet ? 0.22 : 0.10); let s = stepLow * stepEnv * (stepWet ? 0.16 : 0.12); l += s; r += s }

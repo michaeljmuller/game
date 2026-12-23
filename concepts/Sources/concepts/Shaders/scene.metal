@@ -170,7 +170,7 @@ kernel void bakeSky(texture2d<float, access::write> out [[texture(0)]], constant
     out.write(float4(sky + sum, 1), g);
 }
 
-static float3 stars(float3 d, bool galaxy) {
+static float3 starField(float3 d, bool galaxy) {
     float3 a = abs(d); float2 uv; int face;
     if (a.x > a.y && a.x > a.z) { uv = d.yz / a.x; face = d.x > 0 ? 0 : 1; }
     else if (a.y > a.z) { uv = d.xz / a.y; face = d.y > 0 ? 2 : 3; }
@@ -189,8 +189,9 @@ static float3 stars(float3 d, bool galaxy) {
         float3 tint = t < 0.3 ? float3(1.0, 0.78, 0.55) : t < 0.6 ? float3(1.0, 0.96, 0.9) : float3(0.68, 0.82, 1.0);
         c += tint * mag * exp(-r * r / (2 * 0.00030 * 0.00030));
     }
-    return c * smoothstep(0.0, 0.12, d.y);
+    return c;
 }
+static float3 stars(float3 d, bool galaxy) { return starField(d, galaxy) * smoothstep(0.0, 0.12, d.y); }
 // A cratered moon lit from one side. Returns color and coverage.
 static float4 moon(float3 d, float3 c, float rad, float3 lit, float3 tint) {
     float3 x = normalize(cross(float3(0, 1, 0), c)), y = cross(c, x);

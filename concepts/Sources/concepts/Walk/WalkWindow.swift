@@ -4,9 +4,9 @@ import simd
 import IslandRules
 
 @MainActor private final class GameView: NSView {
-    let r: WalkRenderer, walker: Walker, sound = Ambience(), metal = CAMetalLayer(), help = NSTextField(labelWithString: "Click to look around    W A S D  walk    Shift  run    Space  jump    1 2 3  tools    Hold the mouse button  strike    E  pick up\nP  pause    C  save a picture    M  sound on or off    - =  sharpness    F  full screen    Esc  free the mouse")
+    let r: WalkRenderer, walker: Walker, sound = Ambience(), metal = CAMetalLayer(), help = NSTextField(labelWithString: "Click to look around    W A S D  walk    Shift  run    Space  jump    1 2 3  tools    Hold the mouse button  strike    E  pick up\nP  pause    C  save a picture    T  stop the sun    M  sound on or off    - =  sharpness    F  full screen    Esc  free the mouse")
     let woods: Woods, bar = ToolBar(), dot = NSView(), hint = GameView.label(16), message = GameView.label(17), banner = GameView.label(34)
-    var hands = Hands(), striking = false, paused = false, played: Float = 0, view = Camera(), still = 0, saved = 0.0, keeps = false, script: PlayScript?
+    var hands = Hands(), striking = false, paused = false, played: Float = 0, skipped = 0.0, holds = false, view = Camera(), still = 0, saved = 0.0, keeps = false, script: PlayScript?
     var scale: Float, keys = Set<UInt16>(), captured = false, last = 0.0, start = 0.0, count = 0, since = 0.0, heard = 0, tickNo = 0, gaps: [Double] = [], worstGap = 0.0, log: FileHandle?
     static func label(_ size: CGFloat) -> NSTextField { let l = NSTextField(labelWithString: ""); l.font = .systemFont(ofSize: size, weight: .medium); l.textColor = .white; l.alignment = .center; l.shadow = { let s = NSShadow(); s.shadowBlurRadius = 5; s.shadowColor = .black; return s }(); return l }
     init(_ r: WalkRenderer, _ w: Walker, _ woods: Woods, _ scale: Float) {
@@ -81,6 +81,7 @@ import IslandRules
         case 49: walker.jump = true
         case 3: window?.toggleFullScreen(nil)
         case 46: sound.muted.toggle()
+        case 17: holds.toggle(); say(holds ? "The sun stands still." : "The sun moves again.")
         case 18: choose(.hands)
         case 19: choose(.axe)
         case 20: choose(.shovel)
@@ -103,7 +104,7 @@ import IslandRules
             if striking { hands.start() }
             if hands.update(dt) { let s = woods.swing(view, hands.tool); hands.end = s.end; if s.events.contains(.sore) { hands.hurt(); say("Ouch! That hurts a little.") } }
             if hands.swings { woods.swish(view) }
-            woods.update(dt, eye: view.eye); r.held = seconds > 0 && script == nil ? nil : hands.place(view, dt); bar.logs = woods.world.count(.log)
+            woods.update(dt, eye: view.eye); if holds { skipped -= Double(dt) }; r.hour = Day.hour((woods.world.clock + skipped).truncatingRemainder(dividingBy: Day.seconds) + Day.seconds); sound.night = r.night; r.held = seconds > 0 && script == nil ? nil : hands.place(view, dt); bar.logs = woods.world.count(.log)
             for (n, away) in woods.noises { sound.play([.punch: .punch, .chop: .chop, .creak: .creak, .crash: .crash, .take: .take, .swish: .swish, .metal: .metal, .stone: .stone, .dull: .dull, .sand: .sand][n]!, away: away) }; woods.noises = []
             if tickNo % 6 == 0 { set(hint, woods.item(view) != nil ? "E  pick up the log" : woods.standingUntouched && woods.tree(view) != nil ? (hands.tool == .axe ? "Hold the mouse button to chop" : "Hold the mouse button to punch") : "") }
             if (woods.changed && now - saved > 2) || now - saved > 60 { saved = now; keep(); woods.changed = false }
@@ -120,7 +121,7 @@ import IslandRules
         }
         if heard != walker.steps { heard = walker.steps; sound.step(wet: walker.wet) }; r.record?.mark(.sound)
         tickNo += 1; count += 1
-        if now - since > 1 { window?.title = String(format: "Island   %.0f frames a second   %.1f ms   %.0f%% of %.0f x %.0f", Double(count) / (now - since), r.gpuMs, scale * 100, size.width, size.height) + (sound.muted ? "   sound off" : ""); writeLog(cam, T, Double(count) / (now - since), size); count = 0; since = now }; r.record?.view(cam, size, scale); r.record?.mark(.notes)
+        if now - since > 1 { window?.title = String(format: "Island   %02d:%02d   %.0f frames a second   %.1f ms   %.0f%% of %.0f x %.0f", Int(r.hour), Int(r.hour * 60) % 60, Double(count) / (now - since), r.gpuMs, scale * 100, size.width, size.height) + (sound.muted ? "   sound off" : ""); writeLog(cam, T, Double(count) / (now - since), size); count = 0; since = now }; r.record?.view(cam, size, scale); r.record?.mark(.notes)
         guard size.width > 64, size.height > 64, window?.occlusionState.contains(.visible) == true else { r.record?.skip(); return }
         if metal.drawableSize != size { metal.drawableSize = size }
         r.resize(Int(size.width), Int(size.height), scale: scale)

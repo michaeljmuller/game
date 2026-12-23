@@ -152,7 +152,7 @@ static float shadowAt(float3 p, float3 n, constant Frame &F, depth2d_array<float
     return 1;
 }
 static float3 skyLight(float3 n, constant Uniforms &U, texture2d<float> sky) {
-    float3 up = sky.sample(skyS, uvFromDir(normalize(float3(n.x * 0.6, max(n.y, 0.0) + 0.55, n.z * 0.6))), level(8.0)).rgb;
+    float3 up = sky.sample(skyS, uvFromDir(normalize(float3(n.x * 0.6, max(n.y, 0.0) + 0.55, n.z * 0.6))), level(6.0)).rgb;
     float3 bounce = U.keyColor.rgb * U.keyDir.y * float3(0.36, 0.30, 0.20);
     up = mix(up, float3(dot(up, float3(0.229, 0.692, 0.079))), 0.60) * 1.70;     // sunlit surroundings soften the blue
     return mix(bounce, up, saturate(0.5 + 0.55 * n.y));
@@ -165,7 +165,7 @@ static float underTrees(float3 p, float above, constant Frame &F, texture2d<floa
 }
 static float3 haze(float3 c, float3 p, constant Frame &F, texture2d<float> sky) {
     float3 v = p - F.eye.xyz; float d = length(v);
-    float3 h = sky.sample(skyS, uvFromDir(normalize(float3(v.x, 0.16 * length(v.xz), v.z))), level(6.0)).rgb;
+    float3 h = sky.sample(skyS, uvFromDir(normalize(float3(v.x, 0.16 * length(v.xz), v.z))), level(4.0)).rgb;
     float k = 1 - exp(-d * 0.000052);
     return c * (1 - k) + h * k * 0.8;
 }
@@ -174,12 +174,13 @@ static float3 light(thread Surf &s, float3 p, float3 n, float3 view, float shade
     float3 sun = nl > 0 ? U.keyColor.rgb * nl : U.keyColor.rgb * -nl * s.translucent * float3(1.35, 1.25, 0.6);
     float3 amb = skyLight(s.n, U, sky) * open;
     amb += U.keyColor.rgb * float3(0.255, 0.260, 0.150) * (1 - open);                    // sunlight passed around under the trees
+    amb += U.milky * float3(0.022, 0.034, 0.056);                                        // never quite dark, so the forest stays a place to walk in
     if (s.translucent > 0) amb += U.keyColor.rgb * float3(0.045, 0.060, 0.012) * open;    // light passed on by other leaves
     float3 c = s.albedo * (sun * shade + amb);
     if (s.gloss > 0) {
         float3 r = reflect(view, s.n); float F0 = s.gloss * (0.04 + 0.96 * pow(1 - saturate(dot(-view, s.n)), 5.0));
         F0 = min(F0, s.translucent > 0 ? (s.mat == 26 ? 0.30 : 0.09) : 0.8);         // leaves are never mirrors
-        float3 env = r.y > 0 ? sky.sample(skyS, uvFromDir(r), level(2 + 12 * s.rough)).rgb : skyLight(r, U, sky);
+        float3 env = r.y > 0 ? sky.sample(skyS, uvFromDir(r), level(12 * s.rough)).rgb : skyLight(r, U, sky);
         float hl = pow(saturate(dot(r, U.keyDir.xyz)), 2 / (s.rough * s.rough + 0.0004)) * min(0.8 / (s.rough * s.rough + 0.01), 12.0);
         c = c * (1 - F0) + F0 * (env * open + U.keyColor.rgb * hl * shade);
     }
@@ -520,10 +521,64 @@ vertex Full fullVertex(uint vid [[vertex_id]]) { float2 u = float2((vid << 1) & 
 static float3 rayAt(float2 uv, constant Frame &F) {
     float4 h = F.invViewProj * float4(uv * float2(2, -2) + float2(-1, 1), 0.5, 1); return normalize(h.xyz / h.w - F.eye.xyz);
 }
-fragment Pixel skyFragment(Full in [[stage_in]], constant Frame &F [[buffer(0)]], constant Uniforms &U [[buffer(1)]], texture2d<float> sky [[texture(4)]]) {
-    float3 d = rayAt(in.uv, F), far = F.eye.xyz + d * 50000;
-    Pixel o; o.color = float4(skyColor(d, sky, true, U), 1);
-    o.motion = motionOf(F.plainViewProj * float4(far, 1), F.prevViewProj * float4(far, 1), F); return o;
+// The sky at any hour. Swift works out the places and colors, in Heavens.swift.
+struct Heavens { float4 sun, moon, small, zenith, horizon, west, glow, cloudSun, cloudMoon, disc, axis, pick, night; };
+static float3 around(float3 d, float3 k, float a) { float c = cos(a), s = sin(a); return d * c + cross(k, d) * s + k * dot(k, d) * (1 - c); }
+// The clouds never change shape, so they are drawn once. Each point holds how much sky shows through, how much light of the
+// sky it catches, and how brightly it is lit from ten places on the path of the sun.
+#define CLOUD_LIGHTS 10
+kernel void bakeClouds(texture2d_array<float, access::write> out [[texture(0)]], constant float4 *L [[buffer(0)]], constant uint &strip [[buffer(1)]], uint2 g [[thread_position_in_grid]]) {
+    g.y += strip; float2 uv = (float2(g) + 0.5) / float2(out.get_width(), out.get_height()); float3 d = dirFromUV(uv); uint seed = g.x * 1973 + g.y * 9277;
+    float T = 1, amb = 0, lit[CLOUD_LIGHTS]; for (int k = 0; k < CLOUD_LIGHTS; k++) lit[k] = 0;
+    if (d.y >= 0.005) {
+        float t0 = 1100 / d.y, t1 = 2100 / d.y; const int N = d.y < 0.2 ? 200 : 110; float dt = (t1 - t0) / N, t = t0 + dt * rnd(seed);
+        for (int i = 0; i < N && T > 0.02; i++, t += dt) {
+            float3 p = d * t; float k = walkCloud(p, 7); if (k < 0.01) continue;
+            float a = 1 - exp(-k * 0.016 * min(dt, 90.0)), w = T * a;
+            for (int m = 0; m < CLOUD_LIGHTS; m++) {
+                float od = 0; for (int j = 1; j <= 5; j++) od += walkCloud(p + L[m].xyz * (j * j * 14.0), 4) * (j * 28.0 - 14.0);
+                lit[m] += w * (exp(-od * 0.011) * 0.8 + exp(-od * 0.0025) * 0.2);
+            }
+            amb += w * (0.80 + 0.60 * saturate((p.y - 1100) / 700)) / 1.4; T *= 1 - a;
+        }
+    }
+    out.write(float4(T, amb, lit[0], lit[1]), g, 0); out.write(float4(lit[2], lit[3], lit[4], lit[5]), g, 1); out.write(float4(lit[6], lit[7], lit[8], lit[9]), g, 2);
+}
+static float3 heavens(float3 d, constant Heavens &H, texture2d_array<float> clouds, float lod, thread float &open) {
+    d.y = max(d.y, 0.0); d = normalize(d); float c = saturate(dot(d, H.sun.xyz)), m = saturate(dot(d, H.moon.xyz));
+    float side = 0.5 + 0.5 * dot(normalize(d.xz + 1e-5), normalize(H.sun.xz));
+    float3 air = mix(mix(H.horizon.rgb, H.west.rgb, side * side), H.zenith.rgb, pow(d.y, 0.40));
+    air += H.glow.rgb * (0.16 * pow(c, 10.0) + 0.5 * pow(c, 180.0)) + H.cloudMoon.rgb * (0.10 * pow(m, 24.0) + 0.55 * pow(m, 900.0));
+    open = 1; if (d.y < 0.005) return air;
+    float2 uv = uvFromDir(d); float4 q[3]; for (int k = 0; k < 3; k++) q[k] = clouds.sample(skyS, uv, k, level(lod));
+    float lit[CLOUD_LIGHTS + 1] = { q[0].b, q[0].a, q[1].r, q[1].g, q[1].b, q[1].a, q[2].r, q[2].g, q[2].b, q[2].a, q[2].a };
+    int a = int(H.pick.x), b = int(H.pick.z);
+    float3 col = H.cloudSun.rgb * mix(lit[a], lit[a + 1], H.pick.y) * (0.76 + 0.5 * pow(c, 6.0)) + H.cloudMoon.rgb * mix(lit[b], lit[b + 1], H.pick.w) * (0.76 + 0.9 * pow(m, 6.0))
+               + (H.zenith.rgb * 0.55 + H.horizon.rgb * 0.22) * 1.4 * q[0].g;
+    float fade = exp(-1100 / d.y * 0.000010) * smoothstep(0.005, 0.022, d.y);
+    open = mix(1.0, q[0].r, fade); return mix(air, col + q[0].r * air, fade);
+}
+static float3 oneMoon(float3 d, float3 at, float size, float3 tint, constant Heavens &H, thread float &cover) {
+    if (dot(d, at) < 0.99) { cover = 0; return 0; }
+    float3 x = normalize(cross(float3(0, 1, 0), at)), y = cross(at, x); float4 m = moon(d, at, size, float3(dot(H.sun.xyz, x), dot(H.sun.xyz, y), -dot(H.sun.xyz, at)), tint);
+    cover = m.a; return m.rgb * m.a;
+}
+// A small copy of the sky, for reflections, haze and soft light.
+kernel void smallSky(texture2d<float, access::write> out [[texture(0)]], texture2d_array<float> clouds [[texture(1)]], constant Heavens &H [[buffer(0)]], uint2 g [[thread_position_in_grid]]) {
+    float open; out.write(float4(heavens(dirFromUV((float2(g) + 0.5) / float2(out.get_width(), out.get_height())), H, clouds, 2, open), 1), g);
+}
+fragment Pixel skyFragment(Full in [[stage_in]], constant Frame &F [[buffer(0)]], constant Heavens &H [[buffer(2)]], texture2d_array<float> clouds [[texture(0)]]) {
+    float3 d = rayAt(in.uv, F), old = d; float open; float3 c = heavens(d, H, clouds, 0, open);
+    if (d.y > 0) {
+        float seen = smoothstep(0.25, 0.95, open) * smoothstep(0.0, 0.02, d.y), dark = H.night.x, hide, both;
+        float3 m = oneMoon(d, H.moon.xyz, 0.0230, float3(1.0, 0.94, 0.84), H, hide) * mix(0.10, 0.62, dark); both = hide;
+        m += oneMoon(d, H.small.xyz, 0.0095, float3(0.75, 0.88, 1.0), H, hide) * mix(0.09, 0.60, dark); both = max(both, hide);
+        if (H.night.y > 0) m += starField(around(d, H.axis.xyz, -H.axis.w), false) * H.night.y * (1 - both) * smoothstep(0.0, 0.12, d.y) * 0.55;
+        c += m * seen + H.disc.rgb * smoothstep(0.99955, 0.99985, dot(d, H.sun.xyz)) * smoothstep(0.1, 0.8, open);
+        if (dark > 0.3 && open > 0.6) old = around(d, H.axis.xyz, -H.night.z);      // stars move, and clouds do not
+    }
+    Pixel o; o.color = float4(c, 1);
+    o.motion = motionOf(F.plainViewProj * float4(F.eye.xyz + d * 50000, 1), F.prevViewProj * float4(F.eye.xyz + old * 50000, 1), F); return o;
 }
 kernel void contact(depth2d<float> depth [[texture(0)]], texture2d<float, access::write> out [[texture(1)]], constant Frame &F [[buffer(0)]], uint2 g [[thread_position_in_grid]]) {
     // Soft darkening where surfaces meet.
@@ -586,17 +641,18 @@ fragment Pixel seaFragment(SeaOut in [[stage_in]], constant Frame &F [[buffer(0)
     float at = max(deep * (1 + 0.42 * bars), 0.0) + 11 * smoothstep(85.0, 260.0, dist * (1 + 0.30 * bars)) * smoothstep(1.5, 3.0, deep);
     float3 body = mix(float3(0.34, 0.56, 0.44), float3(0.17, 0.52, 0.42), smoothstep(0.2, 1.0, at));
     body = mix(body, float3(0.050, 0.445, 0.445), smoothstep(0.9, 2.3, at)); body = mix(body, float3(0.018, 0.300, 0.420), smoothstep(2.4, 4.6, at)); body = mix(body, float3(0.005, 0.120, 0.300), smoothstep(5.0, 14.0, at));
+    body *= U.lampColor.rgb;        // less light goes into the water in the evening and at night
     float beds = smoothstep(0.10, 0.34, fbm(float3(w.x * 0.020, 2, w.y * 0.011), 4)) * smoothstep(1.0, 2.0, deep) * smoothstep(9.0, 5.0, deep);
     body *= mix(float3(1), float3(0.50, 0.56, 0.62), beds);
     float sh = shadowAt(p, float3(0, 1, 0), F, S, in.pos.xy);
     float off = smoothstep(90.0, 450.0, dist);
-    if (off > 0) { float3 up = p + U.keyDir.xyz * (1450 / U.keyDir.y); body *= mix(float3(1), float3(0.60, 0.64, 0.72), off * walkCloud(up, 3)); }     // shadows of the clouds overhead
+    if (off > 0) { float3 up = p + U.keyDir.xyz * (1450 / max(U.keyDir.y, 0.2)); body *= mix(float3(1), float3(0.60, 0.64, 0.72), off * walkCloud(up, 3)); }     // shadows of the clouds overhead
     float3 c = under * clear + (1 - clear) * body * mix(0.62, 1.0, sh);
-    if (!above) { Pixel o; o.color = float4(c * 0.9 + 0.1 * skyColor(float3(v.x, abs(v.y), v.z), sky, false, U), 1); o.motion = motionOf(in.cur, in.old, F); return o; }
+    if (!above) { Pixel o; o.color = float4(c * 0.9 + 0.1 * sky.sample(skyS, uvFromDir(float3(v.x, abs(v.y), v.z)), level(3.0)).rgb, 1); o.motion = motionOf(in.cur, in.old, F); return o; }
     // Reflections: search the picture first, then use the sky.
     float3 r = reflect(v, n); r.y = abs(r.y) + 0.002; r = normalize(r);
     float spread = saturate(max(dist / 260, lost));
-    float3 rc = sky.sample(skyS, uvFromDir(normalize(r + float3(0, 0.10 * spread, 0))), level(1 + 4 * spread)).rgb;
+    float3 rc = sky.sample(skyS, uvFromDir(normalize(r + float3(0, 0.10 * spread, 0))), level(max(0.0, 4 * spread - 1))).rgb;
     float t = 0.4 + dist * 0.012, jit = fract(52.9829189 * fract(dot(in.pos.xy + 5.588 * fmod(F.size.w, 16.0) * (lost > 0.3 ? 0.0 : 1.0), float2(0.06711056, 0.00583715))));
     t *= 0.7 + 0.6 * jit;
     for (int i = 0; i < 22; i++) {
@@ -606,7 +662,7 @@ fragment Pixel seaFragment(SeaOut in [[stage_in]], constant Frame &F [[buffer(0)
         if (gap > 0 && gap < t * 0.38 + 0.4) { float2 e = min(su, 1 - su); rc = mix(rc, scene.sample(bilinear, su, level(0)).rgb, saturate(min(e.x, e.y) * 14) * (1 - 0.55 * spread)); break; }
         t *= 1.30;
     }
-    float glint = pow(saturate(dot(r, U.keyDir.xyz)), mix(1400.0, 240.0, spread)) * mix(24.0, 6.0, spread);
+    float glint = pow(saturate(dot(r, U.keyDir.xyz)), mix(1400.0, 240.0, spread)) * mix(24.0, 6.0, spread) * mix(0.10, 1.0, smoothstep(0.05, 0.50, U.keyDir.y));     // a low sun would turn half of the sea white
     float fr = (0.02 + 0.98 * pow(1 - cosi, 5.0)) * mix(0.62, 0.30, smoothstep(40.0, 200.0, dist));
     c = mix(c, rc, fr) + U.keyColor.rgb * glint * fr * 6 * sh;
     // Foam slides up and back with each small wave.
@@ -620,6 +676,11 @@ fragment Pixel seaFragment(SeaOut in [[stage_in]], constant Frame &F [[buffer(0)
     if (foam > 0 && froth > 0) foam *= mix(1.0, 0.25 + 0.75 * smoothstep(-0.25, 0.40, vnoise(float3(fw * 17, 3 + T * 0.35)) + 0.7 * vnoise(float3(fw * 43, 8 + T * 0.5))), froth);
     foam *= 1 - 0.85 * creek;
     c = mix(c, float3(0.90, 0.93, 0.94) * (U.keyColor.rgb * U.keyDir.y * sh + skyLight(float3(0, 1, 0), U, sky)), foam);
+    if (U.milky > 0) {       // tiny living things light up where the water breaks
+        float spark = 0.55 + 0.9 * smoothstep(0.1, 0.6, vnoise(float3(w * 2.6, 20 + T * 0.35)));
+        float stir = foam + 0.30 * smoothstep(0.55, 0.10, deep) * smoothstep(0.80, 1.0, lace) * froth * (1 - creek);
+        c += float3(0.010, 0.17, 0.30) * stir * spark * U.milky * smoothstep(320.0, 60.0, dist);
+    }
     c = mix(under, c, smoothstep(0.0, mix(0.025, 0.16, creek), deep));            // no hard line where the water ends
     Pixel o; o.color = float4(haze(c, p, F, sky), 1); o.motion = motionOf(in.cur, in.old, F); return o;
 }
@@ -634,6 +695,7 @@ fragment float4 finishFragment(Full in [[stage_in]], texture2d<float> src [[text
     // Same finishing curve as the concept images.
     float l = max(dot(c, float3(0.229, 0.692, 0.079)), 1e-5); c *= pow(l / 0.18, U.contrast);
     l = dot(c, float3(0.229, 0.692, 0.079)); c = max(l + (c - l) * 1.14, 0.0);
+    if (U.milky > 0) c = mix(c, l * float3(0.80, 0.97, 1.28), 0.18 * U.milky);       // eyes see less color at night
     float m = max3(c.r, c.g, c.b) + 1e-6, t = U.peak * (1 - exp(-m / U.peak));
     return float4(mix(c / m, float3(1), 0.55 * smoothstep(0.9, 5.0, m / U.peak)) * t, 1);
 }

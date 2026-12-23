@@ -39,4 +39,10 @@ final class WorldTests: XCTestCase {
         var n = world(); try n.load(d); XCTAssertEqual(try n.save(), d); XCTAssertEqual(n.count(.log), 1); XCTAssertTrue(n.fall(oak.spot)!.broken)
         var other = World(place: "station", trees: []); XCTAssertThrowsError(try other.load(d))
     }
+    func testDay() {
+        XCTAssertEqual(Day.hour(0), 14.93, accuracy: 0.01); XCTAssertEqual(Day.hour(Day.seconds), 14.93, accuracy: 0.01)
+        let h = (0..<750).map { Day.hour(Double($0) * Day.seconds / 750) }; XCTAssertTrue(h.allSatisfy { $0 >= 0 && $0 <= 24 })
+        XCTAssertEqual(Double(h.filter { $0 > 6 && $0 < 18 }.count) / 750, 0.6, accuracy: 0.03)
+        for (a, b) in zip(h, h.dropFirst()) { XCTAssertTrue(b > a || a > 23.9, "time never goes back") }
+    }
 }

@@ -1,5 +1,6 @@
 import Foundation
 import simd
+import IslandRules
 
 /// concepts walk            opens the game window
 /// concepts walk shots      saves pictures from fixed places, with no window
@@ -34,6 +35,14 @@ func walkMode() {
             print("  " + r.stageMs.map { ($0.key, ($0.value - (a[$0.key] ?? 0)) / 20) }.sorted { $0.0 < $1.0 }.map { String(format: "%@ %.1f", $0.0, $0.1) }.joined(separator: ", ") + "  k triangles \(r.triangles())")
             r.save(t, out.appendingPathComponent("walk-\(name).png")); print(String(format: "  %@: %.1f ms", name, r.timings.suffix(10).reduce(0, +) / 10))
         }
+    case "day":
+        let t = r.target(1280, 720); r.resize(1280, 720, scale: 1)
+        for (name, cam) in [("sea", stand(2, 4, -1.75, 0.12)), ("moon", stand(-60, 10, 2.05, 0.50)), ("beach", stand(0, 6, 3.1, 0.03)), ("wreck", stand(-4.5, -20, -0.75, -0.03)), ("forest", stand(33, -112, 0.25, 0.10))] {
+            for h: Float in [6.4, 9, 14.93, 17.4, 17.95, 18.7, 21, 0.5] {
+                if args.count > 2 && !args.dropFirst(2).contains(name) { continue }
+                r.hour = h; r.cut(); for k in 0..<14 { r.draw(cam, time: 20 + Float(k) / 60, into: t) }; r.save(t, out.appendingPathComponent(String(format: "day-%@-%04.0f.png", name, h * 100)))
+            }
+        }
     case "bench":
         r.resize(width, height, scale: scale)
         let t = r.target(width, height), path: [V2] = [V2(0, 0), V2(-1, -25), V2(8, -48), V2(18, -70), V2(27, -90), V2(36, -118)]
@@ -41,6 +50,7 @@ func walkMode() {
         let n = 480
         for k in 0..<n {
             let s = Float(k) / Float(n) * Float(path.count - 1), i = min(Int(s), path.count - 2), p = path[i] + (path[i + 1] - path[i]) * (s - Float(i))
+            if !args.contains("still") { r.hour = Day.hour(Double(k) / Double(n) * Day.seconds) }       // one whole day, because the sun always moves in the game
             r.draw(stand(p.x, p.y, 0.28 + 0.5 * sinf(s * 1.3), 0.02), time: Float(k) / 60, into: t)
         }
         let ms = r.timings.dropFirst(20).sorted()
@@ -99,6 +109,6 @@ func walkMode() {
         let peak = max(l.map(abs).max()!, rr.map(abs).max()!), rms = (l.reduce(0) { $0 + $1 * $1 } / Float(n)).squareRoot()
         print(String(format: "  12 seconds of sound: peak %.2f, average level %.3f, bad values %d", peak, rms, l.filter { !$0.isFinite }.count))
     case nil, "play": MainActor.assumeIsolated { runWalkWindow(r, world: world, scale: scale) }
-    case let other?: fail("Unknown: walk \(other). Use shots, bench, check, shimmer, animals, people, wood, play, gif, gait, replay, slow, here, twigs, movie or sound, or nothing to play.")
+    case let other?: fail("Unknown: walk \(other). Use shots, bench, check, shimmer, animals, people, wood, play, day, gif, gait, replay, slow, here, twigs, movie or sound, or nothing to play.")
     }
 }

@@ -21,6 +21,19 @@ Food, requested by Mike and not placed in the order yet:
   region has its own food, and that simple food grows near every place.
 - Food needs hunger to be useful. Hunger is described in design.md and is not built yet.
 
+An idea for the first axe, not decided: vines tie a piece of the smashed plane to a branch.
+Mike wants to decide questions of game design like this one later.
+
+Day and night:
+
+- One day lasts 75 seconds, as a test. The length for the real game is not decided. It is
+  `Day.seconds` in `rules/Sources/IslandRules/Day.swift`.
+- The log of a walk does not hold the hour, so `walk here` and `walk replay` show the
+  afternoon.
+- Clouds do not move. Animals and the man do the same things at night as by day.
+- A moving sun takes about 9% more drawing time, because more shadows are drawn.
+- Fireflies and glowing mushrooms, which design.md describes, are not built yet.
+
 Smaller things:
 
 - Birds must take off when a tree falls.
