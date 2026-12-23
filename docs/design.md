@@ -126,11 +126,21 @@ desert sky comes on moonless nights. Players can learn to predict this. Nights a
 can be skipped by sleeping.
 
 
-A very old space station hangs in the sky. At night it is bright and detailed: a long spindle
-with one broken hoop, one small whole hoop and ragged sails. By day it is a faint, pale shape
-in the blue. It has a predictable path, so players can learn when to look, and its outline is
-the same from every region. Some of its windows are still lit. A telescope is a good thing to
-let players build. Why it is there belongs to the sealed mystery.
+A very old space station passes overhead from time to time. It should be a "did you see that?"
+moment, so it is never announced and never marked on screen.
+- It rises over one horizon, crosses the sky in a few minutes and sets on the other side. Many
+  nights it does not appear at all.
+- At night it is bright and detailed: a long spindle with one broken hoop, one small whole hoop
+  and ragged sails. Some of its windows are still lit. It turns slowly as it goes, so each pass
+  shows a different side.
+- By day it is a faint, pale shape that is easy to miss.
+- The first good pass happens on an early night, when the player is outdoors with open sky. It
+  is staged to be seen, but nothing forces them to look up.
+- Small hints reward attention: birds go quiet, its reflection slides across still water, and
+  very rarely it crosses in front of a moon.
+- It follows a real orbit, the same for every player on the island. Patient players can work
+  out the timing, and a telescope they build shows more.
+Why it is there belongs to the sealed mystery.
 
 
 MYSTERY
