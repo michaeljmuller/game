@@ -382,7 +382,7 @@ final class WalkRenderer {
     /// One walks up and down the beach. The other stands near the start, to look at.
     lazy var people: [Person] = {
         let g: (V2) -> Float = { [unowned self] in self.ground($0) }, home = V2(1.6, -5.5)
-        return [Person(.stroll(from: -9, to: -58, inland: 3.6), at: Person.shoreline(-14, 3.6), yaw: .pi / 2, seed: 5, ground: g), Person(.stand, at: home, yaw: atan2f(home.y, -home.x), seed: 8, ground: g)]
+        return [Person(.stroll(from: -9, to: -58, inland: 3.6), at: Person.shoreline(-14, 3.6), yaw: .pi / 2, seed: 5, footing: { Footing.at($0, ground: g) }, ground: g), Person(.stand, at: home, yaw: atan2f(home.y, -home.x), seed: 8, ground: g)]
     }()
     private struct PersonVertex { var p, n: MTLPackedFloat3; var aux: Float; var bones: SIMD4<UInt8> }
     private var personMesh: [(start: Int, count: Int, base: Int)] = [], personV: MTLBuffer!, personI: MTLBuffer!, personBufs: [MTLBuffer] = []

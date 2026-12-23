@@ -26,6 +26,8 @@ in order of priority. The long-term order of work is in design.md.
 
 - Two copies of one man are on the beach, as a first test. One walks along the water and
   the other stands near the start. They look at a player who is close.
+- Rough ground makes a walk uneven, but nobody walks in the forest or on rocks yet. The
+  player's own view does not change with the ground.
 - They do not talk, make footstep sounds or leave footprints yet.
 - The clothes do not move on their own in the wind.
 

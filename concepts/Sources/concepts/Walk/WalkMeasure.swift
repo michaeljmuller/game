@@ -105,6 +105,33 @@ func walkingGif(_ r: WalkRenderer) {
     if !CGImageDestinationFinalize(gif) { fail("Cannot write \(url.path)") }; try? FileManager.default.removeItem(at: still); print("  \(url.path)")
 }
 
+/// Lets a man turn around several times. His feet must follow his body, and his legs must not cross.
+func checkTurning() -> Bool {
+    let p = Person(.stroll(from: -6, to: 6, inland: 0), at: .zero, yaw: .pi / 2, seed: 4, gait: Gait(), ground: { _ in 0 }), away = V3(-900, 0, 9000)
+    var twist: Float = 0, apart: Float = 9, cross: Float = 9, busy = 0
+    for k in 0..<90 * 60 { p.update(1 / 60, player: away); if k < 120 { continue }
+        let f = p.figure, X = f.hip[0] - f.hip[1], side = normalize(V3(X.x, 0, X.z)), front = V3(side.z, 0, -side.x); if abs(p.spin) > 0.3 { busy += 1 }
+        for i in 0..<2 { let c = p.bones[(i == 0 ? Bone.footR : .footL).rawValue].columns.2, t = V3(c.x, 0, c.z); twist = max(twist, abs(atan2f(dot(t, front), dot(t, side))) * 57.3) }
+        apart = min(apart, length(f.ankle[0] - f.ankle[1])); cross = min(cross, dot(f.ankle[0] - f.ankle[1], side)) }
+    let ok = twist < 50 && apart > 0.07 && cross > -0.06 && p.turned > 5
+    print(String(format: "  %@ turning around: %d turns of %.1f s, a foot points at most %.0f degrees away from the hips, ankles at least %.0f mm apart, legs cross by %.0f mm", ok ? "ok  " : "FAIL", p.turned, Float(busy) / 60 / Float(max(1, p.turned)), twist, apart * 1000, max(0, -cross * 1000))); return ok
+}
+
+/// Lets a man walk over each sort of ground, and measures how much his steps differ from each other.
+func checkFooting() -> Bool {
+    var last: Float = -1, ok = true, text = ""
+    for (name, rough) in [("pavement", Footing.pavement), ("beach", Footing.beach), ("forest", Footing.forest), ("loose rock", Footing.rocks)] {
+        let p = Person(.stroll(from: -9000, to: 9000, inland: 0), at: .zero, yaw: .pi / 2, seed: 3, gait: Gait(), footing: { _ in rough }, ground: { Footing.bumps($0, rough) }), away = V3(-900, 0, 9000)
+        var steps: [Float] = [], old = p.planted, spot: V2?, stretch: Float = 0
+        for k in 0..<120 * 60 { p.update(1 / 60, player: away); let now = p.planted
+            for i in 0..<2 { if old[i] == nil, let q = now[i] { if let s = spot, k > 300 { steps.append(length(q - s)) }; spot = q } }; old = now
+            let f = p.figure; for i in 0..<2 { stretch = max(stretch, abs(length(f.knee[i] - f.ankle[i]) - length(PersonShape.knee - PersonShape.ankle))) } }
+        let mid = steps.reduce(0, +) / Float(steps.count), off = (steps.reduce(0) { $0 + ($1 - mid) * ($1 - mid) } / Float(steps.count)).squareRoot() * 1000
+        if off <= last || stretch > 0.001 || !off.isFinite { ok = false }; last = off; text += String(format: "%@ %.2f m +- %.0f mm at %.2f m/s, ", name, mid, off, p.speed)
+    }
+    print("  \(ok ? "ok  " : "FAIL") steps on each ground: " + text.dropLast(2)); return ok
+}
+
 /// Lets the people walk for three minutes, and makes sure that planted feet stay still and on the sand, that legs
 /// do not stretch, and that nothing is in the way.
 func checkPeople(_ r: WalkRenderer, _ world: BeachWorld) -> Bool {
@@ -115,7 +142,7 @@ func checkPeople(_ r: WalkRenderer, _ world: BeachWorld) -> Bool {
         let s = p.soles(); for i in 0..<2 where now[i] != nil { gap = max(gap, s[i]) }; deep = max(deep, -s.min()!)
         for (t, h, f) in [(Bone.thighR, Bone.shinR, Bone.footR), (.thighL, .shinL, .footL)] { func at(_ b: Bone, _ j: Bone) -> V3 { let q = p.bones[b.rawValue] * SIMD4(PersonShape.joint(j), 1); return V3(q.x, q.y, q.z) }; stretch = max(stretch, length(at(t, h) - at(h, h)), length(at(h, f) - at(f, f))) }
         // While he walks, some part of the legs must always be on the move, or he seems to stop at each step.
-        if k == 0 { let a = [Bone.footR, .footL].map { b -> V3 in let v = p.bones[b.rawValue] * SIMD4(PersonShape.joint(b), 1); return V3(v.x, v.y, v.z) }; if p.speed > 0.98 * p.gait.pace { rest = min(rest, (length(a[0] - ankles[0]) + length(a[1] - ankles[1])) * 60) }; ankles = a }
+        if k == 0 { let a = [Bone.footR, .footL].map { b -> V3 in let v = p.bones[b.rawValue] * SIMD4(PersonShape.joint(b), 1); return V3(v.x, v.y, v.z) }; if p.speed > 0.97 * p.pace { rest = min(rest, (length(a[0] - ankles[0]) + length(a[1] - ankles[1])) * 60) }; ankles = a }
         last[k] = now; if w.blocked(p.pos) { hit += 1 }; low = min(low, r.ground(p.pos))
     } }
     let ok = slide < 0.001 && gap < 0.03 && deep < 0.05 && stretch < 0.01 && hit == 0 && low > 0.02 && all[0].turned > 2 && rest > 0.65
@@ -146,6 +173,7 @@ func peoplePortraits(_ r: WalkRenderer) {
     shot("seat", 900, 900, of: p, angle: 3.14, far: 2.2, from: 1.0, at: 0.78, fov: 20); shot("seat-side", 900, 900, of: p, angle: 2.2, far: 2.2, from: 1.0, at: 0.78, fov: 20)
     let q = r.people[0]; for k in 0..<6 { shot("step\(k)", 600, 1100, of: q, angle: 1.5, far: 4.5, from: 1.2, at: 0.95, fov: 28, move: true) }
     for k in 0..<2 { shot("seat-walk\(k)", 900, 900, of: q, angle: 2.8, far: 2.4, from: 1.0, at: 0.78, fov: 20, move: true) }
+    if only.isEmpty || only.contains(where: { $0.hasPrefix("turn") }) { let n = q.turned; for _ in 0..<7200 where q.turned == n { for a in r.people { a.update(1 / 60, player: away) } }; for k in 0..<10 { shot("turn\(k)", 500, 900, of: q, angle: 1.5 - q.yaw, far: 5, from: 1.4, at: 0.9, fov: 26, move: true) } }
     shot("walk", 1600, 1000, of: q, angle: 0.4, far: 7, from: 1.7, at: 1.0, fov: 30, move: true)
 }
 

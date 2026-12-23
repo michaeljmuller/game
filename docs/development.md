@@ -121,6 +121,10 @@ the game" writes `concepts/gait.json`, which the game reads when it opens. Witho
 file, the game uses the normal settings. Drag the picture to turn it. The space bar stops
 and starts the walk, and the right arrow key shows the next moment.
 
+The ground buttons show how the walk changes on pavement, beach, forest floor and loose
+rock. Rough ground makes the steps uneven, slower, shorter and higher. `Walk/Footing.swift`
+decides how rough each place is. The Unevenness slider multiplies that.
+
 - `figure compare` prints how the man's walk differs from the recorded walks. Add `curves`
   for every detail, or a folder name to compare with other recordings.
 - `figure film` saves `out/figures.gif`, which shows the man next to a recorded person.

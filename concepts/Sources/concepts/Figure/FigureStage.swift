@@ -9,11 +9,14 @@ final class FigureStage {
     let recordings: [(name: String, figures: [Figure], lands: [Int], stride: Float)]
     var gait: Gait, saved: Gait, other = Other.none, together = false, turn: Float = 0.9
     private let man: Person, second: Person; private var round = 0, lastCycle: Float = 0
-    private static func walker(_ g: Gait) -> Person { Person(.stroll(from: -90000, to: 90000, inland: 0), at: V2(0, 0), yaw: .pi / 2, seed: 1, gait: g, ground: { _ in 0 }) }
+    /// How rough the ground is, for trying out. It is not saved.
+    final class Floor { var rough = Footing.beach }
+    let floor: Floor
+    private static func walker(_ g: Gait, _ f: Floor) -> Person { Person(.stroll(from: -90000, to: 90000, inland: 0), at: V2(0, 0), yaw: .pi / 2, seed: 1, gait: g, footing: { _ in f.rough }, ground: { Footing.bumps($0, f.rough) }) }
 
     init(_ all: [Recording]) {
         recordings = all.compactMap { r in Walk(r.name, r.figures, dt: r.dt).map { (r.name, r.figures, $0.lands, $0.stride) } }
-        gait = .load(); saved = gait; man = Self.walker(gait); second = Self.walker(gait); for _ in 0..<240 { step(1 / 60) }
+        let f = Floor(); floor = f; gait = .load(); saved = gait; man = Self.walker(gait, f); second = Self.walker(gait, f); for _ in 0..<240 { step(1 / 60) }
     }
     func step(_ dt: Float) {
         guard dt > 0 else { return }
@@ -37,10 +40,10 @@ final class FigureStage {
         let dark = CGColor(red: 0.12, green: 0.36, blue: 0.62, alpha: 1), light = CGColor(red: 0.42, green: 0.66, blue: 0.86, alpha: 1), dark2 = CGColor(red: 0.72, green: 0.30, blue: 0.08, alpha: 1), light2 = CGColor(red: 0.93, green: 0.62, blue: 0.36, alpha: 1)
         switch other {
         case .none: break
-        case .saved: cast.append(("Saved settings", still(second), dark2, light2, saved.stride * second.cycle))
+        case .saved: cast.append(("Saved settings", still(second), dark2, light2, second.stride * second.cycle))
         case .person(let i): cast.append(("Real person, recording \(recordings[i].name)", recorded(i), dark2, light2, recordings[i].stride * man.cycle))
         }
-        cast.append(("The man in the game", still(man), dark, light, gait.stride * man.cycle))
+        cast.append(("The man in the game", still(man), dark, light, man.stride * man.cycle))
         let n = together ? 1 : cast.count, w = size.width / CGFloat(n), high = size.height * 0.78 / 1.85, wide = w * 0.80 / 1.6, k = min(high, wide)
         let c = cosf(turn), s = sinf(turn), tip: Float = 0.10
         for (j, one) in cast.enumerated() {

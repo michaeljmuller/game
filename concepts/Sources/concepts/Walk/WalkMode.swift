@@ -71,6 +71,8 @@ func walkMode() {
             for a in zoo.all { if a.sort == .fish && (a.pos.y > 0 || r.ground(V2(a.pos.x, a.pos.z)) > -0.05) { dry += 1 }; if !(a.pos.x + a.pos.y + a.pos.z).isFinite || length(a.pos - a.home) > 400 && a.sort != .fish { lost += 1 } } }
         print(String(format: "  %@ animals: %d for one minute, %.2f%% of fish moments out of the water, %d lost, %d startled, %.2f ms a frame", dry < 8000 && lost == 0 && zoo.startled > 5 ? "ok  " : "FAIL", zoo.all.count, 100 * Float(dry) / Float(3600 * 270), lost, zoo.startled, Date().timeIntervalSince(clock) / 3.6))
         print("  \(checkReasons() ? "ok  " : "FAIL") reasons for slow frames")
+        if !checkTurning() { print("  FAIL turning") }
+        if !checkFooting() { print("  FAIL steps") }
         if !checkPeople(r, world) { print("  FAIL people") }
         let j = Walker(world: world, ground: r.ground), y0 = j.pos.y; j.jump = true; var top: Float = 0; for _ in 0..<120 { j.update(1 / 60); top = max(top, j.pos.y - y0) }
         print(String(format: "  %@ jump: %.2f m high, landed %@", top > 0.5 && top < 1.2 && j.onGround ? "ok  " : "FAIL", top, j.onGround ? "yes" : "no"))

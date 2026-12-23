@@ -8,6 +8,7 @@ import SwiftUI
     @Published var other: Int { didSet { choose() } }
     @Published var together = false { didSet { stage.together = together } }
     @Published var speed = 1.0
+    @Published var rough = Footing.beach { didSet { stage.floor.rough = rough } }
     @Published var stopped = false
     @Published var note = ""
     private var last: Date?
@@ -36,6 +37,7 @@ private struct FigureView: View {
                 Text("Nobody").tag(0); Text("Saved settings").tag(1)
                 ForEach(Array(table.stage.recordings.enumerated()), id: \.offset) { i, r in Text("Real person \(r.name)").tag(i + 2) }
             }
+            HStack { Text("Ground"); ForEach([("Pavement", Footing.pavement), ("Beach", Footing.beach), ("Forest", Footing.forest), ("Rocks", Footing.rocks)], id: \.0) { g in Button(g.0) { table.rough = g.1 }.fontWeight(table.rough == g.1 ? .bold : .regular) } }.controlSize(.small)
             Toggle("Draw both in the same place", isOn: $table.together)
             HStack { Text("Playback"); Slider(value: $table.speed, in: 0.1...1); Text("\(Int(table.speed * 100))%").monospacedDigit().frame(width: 42, alignment: .trailing) }
             HStack {
