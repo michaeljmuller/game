@@ -163,13 +163,18 @@ func measureApproach(_ r: WalkRenderer, views: [(String, Camera)]) {
 }
 
 /// Looks at the same trees from the same direction at growing distance, zoomed so that they fill the picture.
-/// Their brightness and color must stay the same all the way.
+/// Their brightness must stay the same all the way on the sunny side. The shady side may change by a third from 32 m on,
+/// because far shadows have less detail. Closer than that, the camera is inside the shade of the tree itself.
 func measureTrees(_ r: WalkRenderer, _ world: BeachWorld) -> Bool {
+    let sunny = measureTrees(r, world, "sunny side", from: normalize(V3(-0.9, 0.38, 0.35)), start: 0, step: 0.08, all: 0.15), shady = measureTrees(r, world, "shady side", from: normalize(V3(0.75, 0.38, -0.45)), start: 2, step: 0.33, all: 0.35)
+    return sunny && shady
+}
+private func measureTrees(_ r: WalkRenderer, _ world: BeachWorld, _ name: String, from dir: V3, start: Int, step: Float, all: Float) -> Bool {
     let N = 400, t = r.target(N, N), range = world.groups["trees"]!, distances: [Float] = [14, 22, 32, 45, 65, 90, 120, 160, 230, 320, 420]; r.resize(N, N, scale: 1); r.steadyEye = true; defer { r.steadyEye = false }
     var picks: [Placement] = []; for k in range { picks += world.place.filter { $0.mesh == k && length(V2($0.pos.x, $0.pos.z) - V2(35, -110)) < 90 }.sorted { length($0.pos - V3(35, 0, -110)) < length($1.pos - V3(35, 0, -110)) }.prefix(2) }
     var sum = [(l: Float, warm: Float)](repeating: (0, 0), count: distances.count)
     for p in picks {
-        let ys = world.meshes[p.mesh].v.map(\.py), H = ys.max()! * p.scale, c = p.pos + V3(0, H * 0.80, 0), dir = normalize(V3(-0.9, 0.38, 0.35)); var first: (Float, Float)?
+        let ys = world.meshes[p.mesh].v.map(\.py), H = ys.max()! * p.scale, c = p.pos + V3(0, H * 0.80, 0); var first: (Float, Float)?
         for (i, d) in distances.enumerated() {
             let e = c + dir * d, v = -dir; r.cut()
             for k in 0..<14 { r.draw(Camera(eye: e, yaw: atan2f(v.x, -v.z), pitch: asinf(v.y), fov: 2 * atanf(0.20 * H / d) * 180 / .pi), time: 20 + Float(k) / 2000, into: t) }
@@ -178,8 +183,8 @@ func measureTrees(_ r: WalkRenderer, _ world: BeachWorld) -> Bool {
             let l = q.x * 0.23 + q.y * 0.69 + q.z * 0.08, w = q.x / max(q.y, 1e-6); if first == nil { first = (l, w) }; sum[i].l += l / first!.0; sum[i].warm += w / first!.1
         }
     }
-    var ok = true, last: Float = 1
-    for (i, d) in distances.enumerated() { let n = Float(picks.count), l = sum[i].l / n, good = abs(l / last - 1) < 0.08 && abs(l - 1) < 0.15; ok = ok && good; last = l; print(String(format: "  %@ %3.0f m: brightness %.2f, red to green %.2f of the closest view", good ? "ok  " : "FAIL", d, l, sum[i].warm / n)) }
+    var ok = true, last = sum[start].l / Float(picks.count); let base = last
+    for (i, d) in distances.enumerated() where i >= start { let n = Float(picks.count), l = sum[i].l / n, good = abs(l / last - 1) < step && abs(l / base - 1) < all; ok = ok && good; last = l; print(String(format: "  %@ %@, %3.0f m: brightness %.2f, red to green %.2f of the closest view", good ? "ok  " : "FAIL", name, d, l / base, sum[i].warm / n)) }
     return ok
 }
 

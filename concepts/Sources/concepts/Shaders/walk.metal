@@ -61,6 +61,9 @@ kernel void cull(device const Placed *P [[buffer(0)]], device const Kind *K [[bu
     uint lod = 0;
     while (lod < k.lods && v > k.lodEnd[lod]) lod++;
     lod = max(lod, min(C.minLod, k.lods - 1));
+    // The last level of a tree is a flat picture, which casts no shadow, so a real shape casts it instead.
+    // Each shadow layer uses one shape at every distance. Otherwise a shadow jumps when its tree changes.
+    if (C.shadowPass > 0 && k.lods > 1 && k.lodEnd[k.lods - 1] > 5000 && d < 260) lod = min(C.minLod, k.lods - 2);
     if (lod >= k.lods) return;
     // Close to a change of detail, both levels are drawn in complementary dots, so one melts into the other.
     // Something that is about to vanish altogether thins out over the last third of its distance.
@@ -110,7 +113,7 @@ vertex GroundOut groundVertex(uint vid [[vertex_id]], uint level [[instance_id]]
     return o;
 }
 
-constant float LEAF_LIFT = 0.35, CARD_SUN = 0.60;
+constant float LEAF_LIFT = 0.35, CARD_SUN = 0.60, CARD_SHADY = 0.15, CARD_DEEP = 0.62;
 // ---------- light ----------
 // lift: metres to move toward the sun before testing. Zero lets each shadow area choose its own along n.
 static float shadowAt(float3 p, float3 n, constant Frame &F, depth2d_array<float> S, float2 px, float lift = 0) {
@@ -414,7 +417,7 @@ fragment Pixel objFragment(ObjOut in [[stage_in]], constant Frame &F [[buffer(0)
     if (twig < 0 && dot(s.n, -v) < 0.02) s.n = n;
     float shut = underTrees(p, p.y - in.base, F, canopy);
     // Tree leaves shade each other equally at every distance, so a tree does not darken as you walk up to it.
-    float sh = twig >= 0 ? shadowAt(p, U.keyDir.xyz, F, S, in.pos.xy, mix(0.04, LEAF_LIFT, smoothstep(3.0, 14.0, dist))) : shadowAt(p, s.translucent > 0 ? U.keyDir.xyz * 0.4 : n, F, S, in.pos.xy);
+    float sh = twig >= 0 ? shadowAt(p, U.keyDir.xyz, F, S, in.pos.xy, mix(0.04, LEAF_LIFT, smoothstep(2.0, 8.0, dist))) : shadowAt(p, s.translucent > 0 ? U.keyDir.xyz * 0.4 : n, F, S, in.pos.xy);
     // Leaves deep inside a crown get less sky.
     float inner = mat == 26 ? 0.40 + 0.60 * smoothstep(0.0, 0.45, fract(in.aux)) : mat == 32 ? 0.50 + 0.50 * smoothstep(0.05, 0.60, fract(in.aux)) : mat == 9 || mat >= 27 ? 0.55 + 0.45 * smoothstep(-0.2, 0.9, s.n.y * 0.5 + fract(in.aux)) : 1.0;
     if (max(abs(p.x - F.eye.x), abs(p.z - F.eye.z)) > F.cascade.w * 0.9) sh = (1 - 0.8 * shut) * mix(0.35, 1.0, inner);
@@ -449,7 +452,7 @@ fragment BakePixel bakeFragment(BakeOut in [[stage_in]], bool front [[front_faci
     float open = 0.45 + 0.55 * smoothstep(-0.2, 0.9, n.y * 0.5 + fract(in.aux));
     return { float4(sqrt(saturate(s.albedo * 2)), 1), float4(n * 0.5 + 0.5, open) };
 }
-struct CardOut { float4 pos [[position]]; float3 wp; float2 uv; float4 cur, old; uint layer [[flat]]; float shade [[flat]], angle [[flat]], base [[flat]], fade [[flat]]; };
+struct CardOut { float4 pos [[position]]; float3 wp; float2 uv; float4 cur, old; uint layer [[flat]]; float shade [[flat]], angle [[flat]], base [[flat]], fade [[flat]]; float3 mid [[flat]]; float size [[flat]]; };
 vertex CardOut cardVertex(uint vid [[vertex_id]], uint iid [[instance_id]], constant Frame &F [[buffer(0)]], device const Vtx *V [[buffer(1)]],
                           device const Placed *P [[buffer(2)]], device const uint *ids [[buffer(3)]], device const Kind *K [[buffer(4)]], constant uint *layers [[buffer(5)]]) {
     float2 q = V[vid].p.xy; Placed p = P[idOf(ids[iid])]; Kind k = K[p.kind];
@@ -463,6 +466,7 @@ vertex CardOut cardVertex(uint vid [[vertex_id]], uint iid [[instance_id]], cons
     float3 w = c + turn(right * q.x + top * q.y, p.angle) * k.radius * p.scale;
     CardOut o; o.wp = w; o.uv = float2((fmod(a, 16.0) + q.x * 0.5 + 0.5) / 16, (e + 0.5 - q.y * 0.5) / 3);
     o.layer = layers[p.kind]; o.shade = p.shade; o.angle = p.angle; o.base = p.pos.y; o.fade = fadeOf(ids[iid]);
+    o.mid = c; o.size = k.radius * p.scale * 0.8;
     float up2 = w.y - p.pos.y; float3 w1 = w + sway(float3(p.pos), up2, F.eye.w), w0 = w + sway(float3(p.pos), up2, F.prev.w); o.wp = w1;
     o.pos = F.viewProj * float4(w1, 1); o.cur = F.plainViewProj * float4(w1, 1); o.old = F.prevViewProj * float4(w0, 1); return o;
 }
@@ -479,6 +483,10 @@ fragment Pixel cardFragment(CardOut in [[stage_in]], constant Frame &F [[buffer(
     // Far trees cast no real shadows on each other, so one estimate is used for all of them. CARD_SUN is tuned with
     // walk trees, to match the real trees at the distance where they change over.
     float sh = (1 - 0.8 * shut) * mix(0.45, 1.0, open) * CARD_SUN;
+    // The side of a crown that faces away from the sun lies in the shade of the rest of it.
+    float3 q = in.wp - in.mid, toEye = -v; float2 flat = float2(dot(q, normalize(cross(toEye, float3(0, 1, 0)))), q.y) / in.size;
+    float3 out = normalize(q / in.size + toEye * sqrt(saturate(1 - dot(flat, flat))));
+    float sunny = smoothstep(-0.45, 0.45, dot(out, U.keyDir.xyz)); sh *= mix(CARD_SHADY, 1.0, sunny); s.albedo *= mix(CARD_DEEP, 1.0, sunny);        // deeper shade inside, which a flat picture cannot show
     Pixel o; o.color = float4(haze(light(s, in.wp, n, v, sh, (1 - 0.8 * shut) * open, U, sky), in.wp, F, sky), 1);
     o.motion = motionOf(in.cur, in.old, F); return o;
 }
