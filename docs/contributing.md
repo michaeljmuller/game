@@ -11,8 +11,7 @@ welcome when they fit the vision below. Popularity in other survival games is no
 a reason to add a feature.
 
 If an idea conflicts with this document or with design.md, talk to Mike before
-building it. Mike can change the vision. When that happens, the same commit
-updates the documents.
+building it. Mike can change the vision.
 
 The center of the game is building, gathering, crafting and exploring.
 Immersion is a large part of what Mike enjoys, so every place is beautiful, or
@@ -57,12 +56,9 @@ characters, stories, art, music or maps.
 The player also starts by punching trees, a tradition of survival games that
 Mike wants to keep.
 
-## Working on the project
+## Project rules
 
 - Follow the rules in CLAUDE.md. They cover original work, tools and story
   secrets.
 - Do not reveal story secrets, even to Mike. Mike wants to be surprised.
-- Pull the latest version before each session, if the project has a shared copy.
 - Run `walk check` after a change. The known failures are in to-do.md.
-- Commit small changes, with a short message that says what changed.
-- When a change affects a document, update the document in the same commit.

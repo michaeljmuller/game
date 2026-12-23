@@ -97,4 +97,4 @@ region:
 
 `--variation 1` draws only the first version of a picture.
 
-The vision to follow and the way to commit changes are in contributing.md.
+The vision and project rules to follow are in contributing.md.
