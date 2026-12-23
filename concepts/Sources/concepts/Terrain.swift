@@ -10,7 +10,7 @@ final class Terrain {
     var cell: Float { size / Float(n - 1) }
     static let hutAt = V2(33, -58)
 
-    enum Kind { case peak, beach, valley }
+    enum Kind { case peak, beach, valley, desert }
     let kind: Kind
     /// 1 where the ground is mesa rock.
     func biome(_ p: V2) -> Float { kind == .beach ? Beach.mesa(p).mask : kind == .valley ? Valley.biome(p) : 0.5 }
@@ -27,14 +27,14 @@ final class Terrain {
         h.withUnsafeMutableBufferPointer { b in
             nonisolated(unsafe) let p = b.baseAddress!
             DispatchQueue.concurrentPerform(iterations: N) { z in
-                for x in 0..<N { p[z * N + x] = kind == .peak ? Terrain.base(o + V2(Float(x), Float(z)) * c) : kind == .beach ? Beach.base(o + V2(Float(x), Float(z)) * c) : Valley.base(o + V2(Float(x), Float(z)) * c) }
+                for x in 0..<N { p[z * N + x] = kind == .peak ? Terrain.base(o + V2(Float(x), Float(z)) * c) : kind == .desert ? Desert.base(o + V2(Float(x), Float(z)) * c) : kind == .beach ? Beach.base(o + V2(Float(x), Float(z)) * c) : Valley.base(o + V2(Float(x), Float(z)) * c) }
             }
         }
         erode(droplets: 2_600_000)
         h.withUnsafeMutableBufferPointer { b in
             nonisolated(unsafe) let p = b.baseAddress!
             DispatchQueue.concurrentPerform(iterations: N) { z in
-                for x in 0..<N { p[z * N + x] = kind == .peak ? Terrain.shore(o + V2(Float(x), Float(z)) * c, p[z * N + x]) : kind == .beach ? Beach.shore(o + V2(Float(x), Float(z)) * c, p[z * N + x]) : Valley.shore(o + V2(Float(x), Float(z)) * c, p[z * N + x]) }
+                for x in 0..<N { p[z * N + x] = kind == .peak ? Terrain.shore(o + V2(Float(x), Float(z)) * c, p[z * N + x]) : kind == .desert ? Desert.shape(o + V2(Float(x), Float(z)) * c, p[z * N + x]) : kind == .beach ? Beach.shore(o + V2(Float(x), Float(z)) * c, p[z * N + x]) : Valley.shore(o + V2(Float(x), Float(z)) * c, p[z * N + x]) }
             }
         }
         h.withUnsafeBytes { try? Data($0).write(to: cache) }
@@ -139,6 +139,7 @@ final class Terrain {
     /// Height with small wind-shaped drifts, for ground close to the camera.
     func detailed(_ p: V2) -> Float {
         if kind == .beach { return Beach.detailed(p, height(p)) }
+        if kind == .desert { return Desert.detailed(p, Desert.base(p)) }
         if kind == .valley { return Valley.detailed(p, height(p)) }
         let b = height(p)
         let land = smooth(0.0, 0.9, b)
@@ -150,8 +151,8 @@ final class Terrain {
     }
     /// Height of whichever mesh is drawn at this point.
     func ground(_ p: V2) -> Float {
-        let l = p - Terrain.patchMin
-        let inside = l.x > 24 && l.y > 24 && l.x < Terrain.patchSize - 24 && l.y < Terrain.patchSize - 24
+        let l = p - patchMin
+        let inside = l.x > 24 && l.y > 24 && l.x < patchSize - 24 && l.y < patchSize - 24
         return inside ? detailed(p) : height(p)
     }
     func slopeUp(_ p: V2) -> Float {
@@ -160,7 +161,10 @@ final class Terrain {
         return normalize(V3(-dx, 2 * e, -dz)).y
     }
 
-    static let patchMin = V2(-150, -230), patchSize: Float = 300
+    /// Finer mesh around the camera. The desert needs a large one for its cliffs.
+    var patchMin: V2 { kind == .desert ? V2(-480, -930) : V2(-150, -230) }
+    var patchSize: Float { kind == .desert ? 1000 : 300 }
+    var patchCells: Int { kind == .desert ? 3600 : 2400 }
 
     func meshes() -> [Mesh] {
         func grid(_ N: Int, _ o: V2, _ c: Float, skipPatch: Bool, _ f: @escaping (V2) -> Float) -> Mesh {
@@ -177,7 +181,7 @@ final class Terrain {
                 let q = o + V2(Float(x), Float(z)) * c
                 m.v.append(Vertex(V3(q.x, hs[z * N + x], q.y), normalize(V3(-dx, 2 * c, -dz)), .terrain, self.biome(q)))
             } }
-            let lo = Terrain.patchMin + 8, hi = Terrain.patchMin + Terrain.patchSize - 8
+            let lo = patchMin + 8, hi = patchMin + patchSize - 8
             for z in 0..<(N - 1) { for x in 0..<(N - 1) {
                 let q = o + V2(Float(x), Float(z)) * c
                 if skipPatch && q.x > lo.x && q.y > lo.y && q.x + c < hi.x && q.y + c < hi.y { continue }
@@ -187,10 +191,10 @@ final class Terrain {
             return m
         }
         let far = grid(n, origin, cell, skipPatch: true) { self.height($0) }
-        let P = 2400
-        let near = grid(P, Terrain.patchMin, Terrain.patchSize / Float(P - 1), skipPatch: false) { q in
+        let P = patchCells
+        let near = grid(P, patchMin, patchSize / Float(P - 1), skipPatch: false) { q in
             // Blend to the coarse height at the patch border so the two meshes meet.
-            let l = (q - Terrain.patchMin) / Terrain.patchSize
+            let l = (q - self.patchMin) / self.patchSize
             let e = min(min(l.x, l.y), min(1 - l.x, 1 - l.y))
             return mix(self.height(q), self.detailed(q), smooth(0.0, 0.08, e)) - 0.05 * (1 - smooth(0, 0.02, e))
         }

@@ -1,7 +1,7 @@
 import simd
 
 enum Mat: Int { case terrain = 0, water, needle, bark, snow, rock, wood, lamp, metal
-    case leaf, palmLeaf, grass, paint, stripe, glass, flower, foam, palmBark, falls, flame, char }
+    case leaf, palmLeaf, grass, paint, stripe, glass, flower, foam, palmBark, falls, flame, char, redRock }
 
 struct Vertex {
     var px, py, pz, nx, ny, nz: Float

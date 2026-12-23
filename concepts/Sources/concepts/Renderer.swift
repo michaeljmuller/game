@@ -15,6 +15,7 @@ struct Uniforms {
     var width: UInt32 = 0, height: UInt32 = 0, sampleBase: UInt32 = 0, sampleCount: UInt32 = 0
     var exposure: Float = 1, peak: Float = 1, bloom: Float = 0.1, aurora: Float = 1
     var contrast: Float = 0.38, day: Float = 0, burn: Float = 0, valley: Float = 0
+    var desert: Float = 0, milky: Float = 0, pad0: Float = 0, pad1: Float = 0
 }
 struct InstanceData { var indexBase: UInt32, vertexBase: UInt32, shade: Float, angle: Float }
 struct Placement { var mesh: Int, pos: V3, angle: Float = 0, scale: Float = 1, shade: Float = 0.5, mask: UInt32 = 1 }
