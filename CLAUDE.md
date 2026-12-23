@@ -1,6 +1,7 @@
 # Island game
 
-An original survival and building game for Mac, iPhone and iPad. Read docs/design.md first.
+An original survival and building game for Mac, iPhone and iPad. Read docs/design.md first,
+then docs/to-do.md.
 
 Rules
 - Swift and Metal only. No game engine, third-party code or third-party assets. Ask before
@@ -21,9 +22,11 @@ Concept art
 
 Walking on the beach, in real time
 - cd concepts && swift run -c release concepts walk [--resolution 67]
-- Without a window: concepts walk shots|bench|check|shimmer|animals|replay|movie|sound
-- walk shots takes view names, such as: walk shots start sea mounds
-- Playing writes a log to concepts/out/logs. replay redraws and times its slowest places.
-  here redraws the last view, to see what the player is looking at
-- Add --seconds N to make the window walk by itself, print its frame rate and close. This
-  needs an unlocked screen.
+- docs/development.md lists the scripted commands, the controls and what each file does.
+- Run walk check after a change. Known failures are in docs/to-do.md.
+- Before a build, look for an open game window. A build replaces the running program, and
+  walk bench is wrong while the game is open. Use --scratch-path to build elsewhere.
+- walk here redraws the last view, to see what the player is looking at.
+
+Documents
+- docs/README.md lists them. Update them in the same commit as the change they describe.
