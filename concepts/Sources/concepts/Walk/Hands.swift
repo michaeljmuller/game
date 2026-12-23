@@ -30,9 +30,9 @@ struct Hands {
     private typealias Pose = (at: V3, knuckles: V3, thumb: V3)      // right, up and forward
     private static let still: [Tool: Pose] = [.hands: (V3(0.235, -0.185, 0.47), V3(-0.22, 0.22, 1), V3(-0.25, 1, -0.1)), .axe: (V3(0.27, -0.33, 0.56), V3(-0.50, 0.06, 0.8), V3(-0.20, 0.80, 0.62)), .shovel: (V3(0.27, -0.33, 0.56), V3(-0.50, 0.06, 0.8), V3(-0.20, 0.80, 0.62))]
     private static let back: [Tool: Pose] = [.hands: (V3(0.27, -0.17, 0.36), V3(-0.12, 0.16, 1), V3(-0.45, 1, 0)), .axe: (V3(0.36, 0.01, 0.46), V3(0.35, 0.45, 0.75), V3(0.75, 0.62, -0.25)), .shovel: (V3(0.25, -0.235, 0.52), V3(-0.55, -0.1, 0.8), V3(-0.12, 0.93, 0.42))]
-    private static let blow: [Tool: Pose] = [.hands: (V3(0.05, -0.055, 0.80), V3(-0.10, 0.02, 1), V3(-0.9, 0.5, 0)), .axe: (V3(0.13, -0.17, 0.60), V3(-1, -0.12, 0.10), V3(0.02, 0.16, 1)), .shovel: (V3(0.25, -0.235, 0.52), V3(-0.55, -0.1, 0.8), V3(-0.12, 0.93, 0.42))]
+    private static let blow: [Tool: Pose] = [.hands: (V3(0.05, -0.065, 0.82), V3(-0.30, 0.46, 1), V3(-0.9, 0.35, -0.3)), .axe: (V3(0.13, -0.17, 0.60), V3(-1, -0.12, 0.10), V3(0.02, 0.16, 1)), .shovel: (V3(0.25, -0.235, 0.52), V3(-0.55, -0.1, 0.8), V3(-0.12, 0.93, 0.42))]
     /// Where a swing ends that meets nothing: far past the target, low on the other side.
-    private static let past: [Tool: Pose] = [.hands: (V3(-0.09, -0.12, 0.84), V3(-0.38, -0.10, 1), V3(-1, 0.25, -0.2)), .axe: (V3(-0.27, -0.33, 0.50), V3(-0.95, -0.12, 0.30), V3(-0.10, -0.42, 0.90)), .shovel: (V3(0.25, -0.235, 0.52), V3(-0.55, -0.1, 0.8), V3(-0.12, 0.93, 0.42))]
+    private static let past: [Tool: Pose] = [.hands: (V3(-0.09, -0.13, 0.86), V3(-0.52, 0.36, 1), V3(-1, 0.10, -0.4)), .axe: (V3(-0.27, -0.33, 0.50), V3(-0.95, -0.12, 0.30), V3(-0.10, -0.42, 0.90)), .shovel: (V3(0.25, -0.235, 0.52), V3(-0.55, -0.1, 0.8), V3(-0.12, 0.93, 0.42))]
     private static func turn(_ p: Pose) -> simd_quatf { let x = normalize(p.knuckles), z0 = cross(V3(x.x, x.y, -x.z), V3(p.thumb.x, p.thumb.y, -p.thumb.z)), z = normalize(z0), X = V3(x.x, x.y, -x.z); return simd_quatf(simd_float3x3(X, cross(z, X), z)) }
 
     /// Where the hand and the tool are in the world, for a view.
@@ -70,29 +70,38 @@ struct Hands {
     /// The skin is painted by height, as on the man on the beach, so the hand is made at the height of an arm.
     private static let rest = V3(0, 1.2, 0)
     /// Distance from the hand, then half the width and half the thickness of the arm there
-    private static let arm: [V3] = [V3(0, 0.034, 0.020), V3(0.055, 0.0305, 0.0190), V3(0.090, 0.0275, 0.0185), V3(0.135, 0.0300, 0.0220), V3(0.205, 0.0375, 0.0310), V3(0.275, 0.0415, 0.0375), V3(0.380, 0.0400, 0.0380), V3(0.980, 0.0440, 0.0440)]
-    static func fist() -> PersonShape.Shape {
+    private static let arm: [V3] = [V3(0, 0.034, 0.0215), V3(0.055, 0.0315, 0.0215), V3(0.090, 0.0300, 0.0215), V3(0.130, 0.0302, 0.0230), V3(0.170, 0.0314, 0.0256), V3(0.210, 0.0328, 0.0284), V3(0.250, 0.0334, 0.0300), V3(0.300, 0.0338, 0.0314), V3(0.380, 0.0338, 0.0322), V3(0.980, 0.0380, 0.0380)]
+    static func fist(clenched: Bool) -> PersonShape.Shape {
         typealias S = PersonShape
         func solid(_ P: V3) -> Float {
             let p = P - rest
             // The arm is flat and narrow at the wrist, and gets thick and round towards the elbow.
-            let t = max(0, -p.x), n = Self.arm.lastIndex { $0.x <= t } ?? 0, a = Self.arm[n], b = Self.arm[min(n + 1, Self.arm.count - 1)], f = b.x > a.x ? min(1, (t - a.x) / (b.x - a.x)) : 0, g = a + (b - a) * (f * f * (3 - 2 * f))
+            let t = max(0, -p.x), n = Self.arm.lastIndex { $0.x <= t } ?? 0, a = Self.arm[n], b = Self.arm[min(n + 1, Self.arm.count - 1)], f = b.x > a.x ? min(1, (t - a.x) / (b.x - a.x)) : 0, g = a + (b - a) * f
             let e = V2(p.y - 0.001 + 0.048 * t, p.z - 0.009 + 0.012 * min(t, 0.5)), k0 = simd_length(e / V2(g.y, g.z)), k1 = simd_length(e / V2(g.y * g.y, g.z * g.z))
             var d = max(k1 > 1e-6 ? k0 * (k0 - 1) / k1 : -g.z, p.x + 0.040)
             d = S.melt(d, S.ball(p, V3(-0.088, -0.024, 0.016), V3(0.011, 0.008, 0.009)), 0.012)                          // the small bone at the wrist
-            d = S.melt(d, S.limb(p, V3(-0.070, 0.012, 0.000), V3(-0.032, 0.026, -0.008), 0.0145, 0.0185), 0.022)          // heel of the hand, on both sides
+            d = S.melt(d, S.limb(p, V3(-0.070, 0.012, 0.000), V3(-0.040, 0.022, -0.008), 0.0140, 0.0140), 0.020)          // heel of the hand, on both sides
             d = S.melt(d, S.limb(p, V3(-0.070, -0.012, -0.001), V3(-0.026, -0.026, -0.008), 0.0140, 0.0150), 0.022)
             d = S.melt(d, S.ball(p, V3(-0.024, 0.002, 0.012), V3(0.052, 0.046, 0.021)), 0.030)                           // back of the hand
-            d = S.melt(d, S.ball(p, V3(-0.030, 0.026, -0.008), V3(0.030, 0.020, 0.022)), 0.020)                          // ball of the thumb
+            d = S.melt(d, S.ball(p, V3(-0.038, 0.020, -0.009), V3(0.027, 0.014, 0.015)), 0.018)                          // ball of the thumb
             for (k, y) in [Float(0.031), 0.0105, -0.0100, -0.0290].enumerated() {
                 let r: Float = [0.0108, 0.0112, 0.0106, 0.0094][k], x: Float = [0.034, 0.038, 0.035, 0.028][k], a = V3(x, y, 0.020), b = V3(x + 0.004, y * 0.94, -0.019), c = V3(x - 0.028, y * 0.92, -0.034), e = V3(x - 0.036, y * 0.90, -0.017)
                 var f = S.limb(p, V3(-0.020, y * 0.80, 0.017), a, 0.0095, r + 0.0008); f = S.melt(f, S.limb(p, a, b, r, r * 0.97), 0.004); f = S.melt(f, S.limb(p, b, c, r * 0.97, r * 0.90), 0.004); f = S.melt(f, S.limb(p, c, e, r * 0.90, r * 0.82), 0.004)
-                d = S.melt(d, f, k == 0 ? 0.008 : 0.0045)
+                d = S.melt(d, f, k == 0 ? 0.0045 : 0.0030)
             }
-            var u = S.limb(p, V3(-0.040, 0.030, -0.006), V3(-0.006, 0.047, -0.024), 0.0150, 0.0125); u = S.melt(u, S.limb(p, V3(-0.006, 0.047, -0.024), V3(0.021, 0.034, -0.040), 0.0122, 0.0098), 0.005)       // thumb, across the fingers
-            return S.melt(d, u, 0.006)
+            // The palm behind the grip, the web of the thumb, and the inside of the fist. A handle hides the last one.
+            d = S.melt(d, S.limb(p, V3(-0.021, -0.024, -0.004), V3(-0.022, 0.024, -0.004), 0.0125, 0.0130), 0.008)
+            d = S.melt(d, S.ball(p, V3(-0.027, 0.029, -0.008), V3(0.015, 0.0115, 0.014)), 0.010)
+            d = S.melt(d, S.limb(p, V3(0.006, -0.026, -0.006), V3(0.006, clenched ? 0.019 : 0.020, -0.006), clenched ? 0.021 : 0.0120, clenched ? 0.021 : 0.0125), 0.003)
+            d = S.melt(d, S.limb(p, V3(-0.030, 0.012, -0.016), V3(-0.017, 0.022, -0.027), 0.0110, 0.0095), 0.006)
+            // The thumb folds across the front of the curled fingers. Only its root is part of the palm.
+            d = S.melt(d, S.limb(p, V3(-0.050, 0.022, -0.010), V3(-0.027, 0.0375, -0.026), 0.0125, 0.0108), 0.010)
+            var u = S.limb(p, V3(-0.027, 0.0375, -0.026), V3(0.000, 0.0330, -0.0500), 0.0106, 0.0098)
+            u = S.melt(u, S.ball(p, V3(0.001, 0.0325, -0.0510), V3(0.0108, 0.0108, 0.0104)), 0.004)
+            u = S.melt(u, S.limb(p, V3(0.000, 0.0330, -0.0500), V3(0.0165, 0.0090, -0.0555), 0.0096, 0.0082), 0.0035)
+            return S.melt(d, u, 0.0016)
         }
-        var s = PersonShape.skin(rest + V3(-1.02, -0.10, -0.065), rest + V3(0.065, 0.075, 0.065), 0.0018, .skin, solid)
+        var s = PersonShape.skin(rest + V3(-1.02, -0.10, -0.072), rest + V3(0.065, 0.075, 0.065), 0.0015, .skin, solid)
         for k in s.v.indices { s.v[k].bones = (0, 0); s.v[k].weight = 1 }
         return s
     }

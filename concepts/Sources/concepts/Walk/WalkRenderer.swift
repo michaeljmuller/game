@@ -296,7 +296,7 @@ final class WalkRenderer {
             // Nearest part of the depth range, so that leaves and trunks never cut through the hand
             e.setViewport(MTLViewport(originX: 0, originY: 0, width: Double(w), height: Double(self.h), znear: 0.7, zfar: 1)); defer { e.setViewport(MTLViewport(originX: 0, originY: 0, width: Double(w), height: Double(self.h), znear: 0, zfar: 1)) }
             let p = (personBufs[frameNo % 3].contents() + 15 * Self.personStride).assumingMemoryBound(to: M4.self), n = Bone.allCases.count; for b in 0..<n { p[b] = h.hand; p[b + n] = prevPlain == nil ? h.hand : h.oldHand }; p[n * 2] = M4(0)
-            let m = personMesh[3]; e.setRenderPipelineState(render["person"]!); e.setVertexBuffer(personV, offset: 0, index: 1); e.setVertexBuffer(personBufs[frameNo % 3], offset: 15 * Self.personStride, index: 2)
+            let m = personMesh[h.axe ? 4 : 3]; e.setRenderPipelineState(render["person"]!); e.setVertexBuffer(personV, offset: 0, index: 1); e.setVertexBuffer(personBufs[frameNo % 3], offset: 15 * Self.personStride, index: 2)
             e.drawIndexedPrimitives(type: .triangle, indexCount: m.count, indexType: .uint32, indexBuffer: personI, indexBufferOffset: m.start * 4, instanceCount: 1, baseVertex: m.base, baseInstance: 0)
             if h.axe { var t = [h.tool, prevPlain == nil ? h.tool : h.oldTool]; e.setRenderPipelineState(render["held"]!); e.setVertexBuffer(axeV, offset: 0, index: 1); e.setVertexBytes(&t, length: 128, index: 2); e.drawIndexedPrimitives(type: .triangle, indexCount: axeCount, indexType: .uint32, indexBuffer: axeI, indexBufferOffset: 0) }
         }
@@ -481,7 +481,7 @@ final class WalkRenderer {
     private func startPeople() { for k in 0..<3 { DispatchQueue.global(qos: .userInitiated).async(group: personWork) { [self] in let s = PersonShape.make(rough: [1, 2.2, 4][k]); objc_sync_enter(self); personShapes[k] = s; objc_sync_exit(self) } } }
     private func loadPeople() {
         var shapes = [PersonShape.Shape](repeating: .init(), count: 3)
-        personWork.wait(); shapes = personShapes + [Hands.fist()]; personShapes = []
+        personWork.wait(); shapes = personShapes + [Hands.fist(clenched: true), Hands.fist(clenched: false)]; personShapes = []
         var v: [PersonVertex] = [], i: [UInt32] = []
         for s in shapes { personMesh.append((i.count, s.i.count, v.count)); i += s.i; v += s.v.map { PersonVertex(p: MTLPackedFloat3Make($0.p.x, $0.p.y, $0.p.z), n: MTLPackedFloat3Make($0.n.x, $0.n.y, $0.n.z), aux: $0.aux, bones: SIMD4($0.bones.0, $0.bones.1, UInt8($0.weight * 255), UInt8($0.open * 255))) } }
         personV = dev.makeBuffer(bytes: v, length: v.count * MemoryLayout<PersonVertex>.stride)!; personI = dev.makeBuffer(bytes: i, length: i.count * 4)!; personBufs = (0..<3).map { _ in dev.makeBuffer(length: 16 * Self.personStride)! }
