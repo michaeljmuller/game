@@ -72,6 +72,18 @@ func redrawLatest(_ r: WalkRenderer) {
     r.save(t, out.appendingPathComponent("walk-here.png")); print(String(format: "  %@ at %.0f s: %.1f, %.1f facing %.2f, looking up %.2f", name, q[0], q[5], q[7], q[8], q[9]))
 }
 
+/// Prints how the body moves through two steps: forward speed and height of the hips, and the angles of the right leg and arm.
+func printGait(_ r: WalkRenderer) {
+    let q = r.people[0], away = V3(-90, 0, 0); for _ in 0..<600 { q.update(1 / 60, player: away) }
+    func at(_ b: Bone, _ j: Bone) -> V3 { let v = q.bones[b.rawValue] * SIMD4(PersonShape.joint(j), 1); return V3(v.x, v.y, v.z) }
+    print("  ms  hips m/s  hips mm  knee  thigh  right ankle m/s  left ankle m/s  arm  forearm"); var lastH = at(.hips, .hips), lastR = at(.footR, .footR), lastL = at(.footL, .footL)
+    for k in 0..<66 {
+        q.update(1 / 60, player: away); let f = Person.front(q.yaw), F = V3(f.x, 0, f.y), h = at(.hips, .hips), a = at(.thighR, .thighR), b = at(.shinR, .shinR), c = at(.footR, .footR), l = at(.footL, .footL), s = at(.armR, .armR), e = at(.foreR, .foreR), w = at(.handR, .handR)
+        func lean(_ u: V3) -> Float { atan2f(dot(u, F), -u.y) * 57.3 }
+        if k % 2 == 1 { print(String(format: "%5d %7.2f %8.0f %7.0f %6.0f %10.2f %14.2f %8.0f %6.0f", k * 1000 / 60, dot(h - lastH, F) * 30, (h.y - r.ground(q.pos)) * 1000, lean(b - a) - lean(c - b), lean(b - a), dot(c - lastR, F) * 30, dot(l - lastL, F) * 30, lean(e - s), lean(w - e))); lastH = h; lastR = c; lastL = l }
+    }
+}
+
 /// Films the man who walks, from beside and a little ahead of him, and saves a moving picture that plays in any browser.
 func walkingGif(_ r: WalkRenderer) {
     let W = 480, H = 640, frames = 125, t = r.target(W, H), q = r.people[0], away = V3(-90, 0, 0), url = out.appendingPathComponent("person-walking.gif"), still = out.appendingPathComponent("person-frame.png")
@@ -96,16 +108,18 @@ func walkingGif(_ r: WalkRenderer) {
 /// Lets the people walk for three minutes, and makes sure that planted feet stay still and on the sand, that legs
 /// do not stretch, and that nothing is in the way.
 func checkPeople(_ r: WalkRenderer, _ world: BeachWorld) -> Bool {
-    let away = V3(-90, 0, 0), all = r.people, w = Walker(world: world, ground: r.ground); var slide: Float = 0, gap: Float = 0, deep: Float = 0, stretch: Float = 0, hit = 0, low: Float = 9, last = all.map(\.planted)
+    let away = V3(-90, 0, 0), all = r.people, w = Walker(world: world, ground: r.ground); var slide: Float = 0, gap: Float = 0, deep: Float = 0, stretch: Float = 0, hit = 0, low: Float = 9, last = all.map(\.planted), rest: Float = 9, ankles = [V3.zero, .zero]
     for _ in 0..<180 * 60 { for (k, p) in all.enumerated() {
         p.update(1 / 60, player: away); let now = p.planted
         for i in 0..<2 { if let a = now[i], let b = last[k][i] { slide = max(slide, length(a - b)) } }
         let s = p.soles(); for i in 0..<2 where now[i] != nil { gap = max(gap, s[i]) }; deep = max(deep, -s.min()!)
         for (t, h, f) in [(Bone.thighR, Bone.shinR, Bone.footR), (.thighL, .shinL, .footL)] { func at(_ b: Bone, _ j: Bone) -> V3 { let q = p.bones[b.rawValue] * SIMD4(PersonShape.joint(j), 1); return V3(q.x, q.y, q.z) }; stretch = max(stretch, length(at(t, h) - at(h, h)), length(at(h, f) - at(f, f))) }
+        // While he walks, some part of the legs must always be on the move, or he seems to stop at each step.
+        if k == 0 { let a = [Bone.footR, .footL].map { b -> V3 in let v = p.bones[b.rawValue] * SIMD4(PersonShape.joint(b), 1); return V3(v.x, v.y, v.z) }; if p.speed > 1.2 { rest = min(rest, (length(a[0] - ankles[0]) + length(a[1] - ankles[1])) * 60) }; ankles = a }
         last[k] = now; if w.blocked(p.pos) { hit += 1 }; low = min(low, r.ground(p.pos))
     } }
-    let ok = slide < 0.001 && gap < 0.03 && deep < 0.05 && stretch < 0.01 && hit == 0 && low > 0.02 && all[0].turned > 2
-    print(String(format: "  %@ people: planted feet slide %.1f mm, are at most %.0f mm above and %.0f mm in the sand, legs stretch %.1f mm, %d turns, %d moments in the way of something, lowest sand %.2f m", ok ? "ok  " : "FAIL", slide * 1000, gap * 1000, deep * 1000, stretch * 1000, all[0].turned, hit, low)); return ok
+    let ok = slide < 0.001 && gap < 0.03 && deep < 0.05 && stretch < 0.01 && hit == 0 && low > 0.02 && all[0].turned > 2 && rest > 0.65
+    print(String(format: "  %@ people: planted feet slide %.1f mm, are at most %.0f mm above and %.0f mm in the sand, legs stretch %.1f mm, %d turns, %d moments in the way of something, lowest sand %.2f m, feet never slower than %.2f m/s together", ok ? "ok  " : "FAIL", slide * 1000, gap * 1000, deep * 1000, stretch * 1000, all[0].turned, hit, low, rest)); return ok
 }
 
 /// Takes pictures of the person who stands on the beach, and of a whole step of the one who walks.

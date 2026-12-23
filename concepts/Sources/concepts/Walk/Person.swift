@@ -61,6 +61,9 @@ final class Person {
     }
     private func phase(_ i: Int) -> Float { let t = cycle + (i == 0 ? 0 : 0.5); return t - floorf(t) }
 
+    private static let push: Float = 0.80
+    /// A smooth curve from a to b that starts and ends at the given speeds.
+    private static func curve(_ t: Float, _ a: Float, _ b: Float, _ va: Float, _ vb: Float) -> Float { let t2 = t * t, t3 = t2 * t; return a * (2 * t3 - 3 * t2 + 1) + va * (t3 - 2 * t2 + t) + b * (3 * t2 - 2 * t3) + vb * (t3 - t2) }
     private static func about(_ axis: V3, _ a: Float) -> simd_float3x3 { simd_float3x3(simd_quatf(angle: a, axis: axis)) }
     private static func frame(_ down: V3, _ right: V3) -> simd_float3x3 { let y = -normalize(down), x = normalize(cross(y, right)); return simd_float3x3(x, y, cross(x, y)) }
     private static func place(_ R: simd_float3x3, _ to: V3, _ from: V3) -> M4 { let t = to - R * from; return M4(SIMD4(R.columns.0, 0), SIMD4(R.columns.1, 0), SIMD4(R.columns.2, 0), SIMD4(t, 1)) }
@@ -70,9 +73,11 @@ final class Person {
         typealias S = PersonShape; let s: Float = i == 0 ? 1 : -1, m = V3(1, 1, s), f = feet[i], t = phase(i), Y = V3(0, 1, 0), Z = V3(0, 0, 1)
         var at = f.at, turn = f.yaw, lift: Float = 0, pitch: Float = 0
         if f.swinging {
-            let u = max(0, min(1, (t - Self.stance) / (1 - Self.stance))), e = u * u * (3 - 2 * u)
-            at = f.from + (f.at - f.from) * e; turn = f.fromYaw + (f.yaw - f.fromYaw) * e; lift = (0.030 + 0.045 * go) * sinf(.pi * u) * (1 - 0.35 * u); pitch = mix(-0.95, 0.24, smooth(0, 0.72, u)) * go
-        } else { pitch = (0.24 * smooth(0.075, 0, t) - 0.95 * powf(smooth(0.33, Self.stance, t), 1.5)) * go }
+            let u = max(0, min(1, (t - Self.stance) / (1 - Self.stance)))
+            // The foot already moves when it leaves the sand, and still moves when it lands. A stop at either end looks like a machine.
+            let e = Self.curve(u, 0, 1, 0.60 * go, 0.30 * go)
+            at = f.from + (f.at - f.from) * e; turn = f.fromYaw + (f.yaw - f.fromYaw) * e; lift = (0.030 + 0.045 * go) * sinf(.pi * u) * (1 - 0.35 * u); pitch = (u < 0.8 ? Self.curve(u / 0.8, -Self.push, 0.24, -1.5 * 0.8, 0) : 0.24) * go
+        } else { pitch = (0.24 * max(0, 1 - t / 0.09) - Self.push * powf(max(0, min(1, (t - 0.31) / (Self.stance - 0.31))), 1.6)) * go }
         let e: Float = 0.09, F = Self.front(turn), slope = atan2f(ground(at + F * e) - ground(at - F * e), 2 * e) * (f.swinging ? 0.5 : 1)
         // The foot rolls over the heel, then over the ball
         let R = Self.about(Y, turn) * Self.about(Z, slope + pitch), flat = Self.about(Y, turn) * Self.about(Z, slope), pivot = pitch > 0 ? V3(-0.055, -S.sole, S.ankle.z * s) : V3(S.ball.x, -S.sole, S.ankle.z * s)
@@ -85,7 +90,7 @@ final class Person {
         // The soles rest on the sand under each foot, and the hips follow the lower one.
         let floor = feet.map { ground($0.at) }, base = min(floor[0], floor[1]) * 0.6 + (floor[0] + floor[1]) * 0.2; height += (base - height) * 0.12
         let sway = V3(0, 0, (0.018 * cosf(w - 0.6) * go) + 0.030 * lean)
-        var hipsAt = V3(pos.x, height + S.sole + 0.96 + 0.010 * still - 0.012 * go - 0.014 * cosf(2 * w - 0.5) * go, pos.y) + body * (sway + V3(0.012 * go + 0.028 * still, 0, 0))
+        var hipsAt = V3(pos.x, height + S.sole + 0.96 + 0.010 * still - 0.020 * go - 0.014 * cosf(2 * w - 0.5) * go, pos.y) + body * (sway + V3((0.012 + 0.012 * sinf(2 * w - 0.6)) * go + 0.028 * still, 0, 0))      // the push of each step carries the body forward
         let hipsR = body * Self.about(Y, 0.085 * cosf(w) * go) * Self.about(X, (0.045 * sinf(w + 0.5)) * go + -0.050 * lean) * Self.about(Z, -0.04 * go)
         func set(_ b: Bone, _ R: simd_float3x3, _ at: V3) { bones[b.rawValue] = Self.place(R, at, S.joint(b)) }
         func on(_ b: Bone, _ p: V3) -> V3 { let q = bones[b.rawValue] * SIMD4(p, 1); return V3(q.x, q.y, q.z) }
@@ -93,10 +98,10 @@ final class Person {
         let steps = [ankle(0, go), ankle(1, go)], long = length(S.knee - S.hip) + length(S.ankle - S.knee)
         for (i, s) in [Float(1), -1].enumerated() {
             let o = hipsR * (S.hip * V3(1, 1, s) - S.joint(.hips)), q = steps[i].at - hipsAt - o, far = V2(q.x, q.z), room = (long * 0.9975) * (long * 0.9975) - dot(far, far)
-            if room > 0 { hipsAt.y = min(hipsAt.y, steps[i].at.y - o.y + room.squareRoot()) }
+            if room > 0 { let most = steps[i].at.y - o.y + room.squareRoot(); hipsAt.y = min(most, S.melt(hipsAt.y, most, 0.016)) }
         }
         set(.hips, hipsR, hipsAt)
-        let chestR = body * Self.about(Y, -0.075 * cosf(w) * go) * Self.about(X, -0.030 * sinf(w + 0.5) * go + 0.040 * lean) * Self.about(Z, -0.035 * go - 0.060 * still + 0.006 * breath)
+        let chestR = body * Self.about(Y, -0.075 * cosf(w - 0.30) * go) * Self.about(X, -0.030 * sinf(w + 0.5) * go + 0.040 * lean) * Self.about(Z, -0.035 * go - 0.060 * still + 0.006 * breath)
         set(.chest, chestR, on(.hips, S.waist))
         // Looks at someone who is close, and glances around otherwise
         let me = on(.chest, S.neck) + V3(0, 0.15, 0), to = body.transpose * (player - me), d = length(to), side = atan2f(-to.z, to.x)
@@ -107,11 +112,12 @@ final class Person {
         set(.head, body * Self.about(Y, headTurn.x) * Self.about(Z, headTurn.y + 0.012 * cosf(2 * w) * go), on(.chest, S.neck))
         // Arms swing against the legs
         for (i, s) in [Float(1), -1].enumerated() {
-            let m = V3(1, 1, s), swing = -cosf(w + (i == 0 ? 0 : .pi)) * go, set3: [Bone] = i == 0 ? [.armR, .foreR, .handR] : [.armL, .foreL, .handL]
-            let up = chestR * Self.about(Z, 0.36 * swing + 0.04 * go + (0.07 + 0.012 * breath) * still) * Self.about(X, s * (0.030 * still - 0.02 * go)) * Self.about(Y, s * (0.02 + 0.14 * still))
+            let m = V3(1, 1, s), beat = w + (i == 0 ? 0 : .pi), swing = -cosf(beat - 0.35) * go, later = -cosf(beat - 0.80) * go,      // the forearm trails the arm, and both trail the legs
+                set3: [Bone] = i == 0 ? [.armR, .foreR, .handR] : [.armL, .foreL, .handL]
+            let up = chestR * Self.about(Z, 0.32 * swing + 0.04 * go + (0.07 + 0.012 * breath) * still) * Self.about(X, s * (0.030 * still - 0.02 * go)) * Self.about(Y, s * (0.02 + 0.14 * still))
             set(set3[0], up, on(.chest, S.shoulder * m) + V3(0, 0.002 * breath, 0))
-            let fore = up * Self.about(Y, s * (0.02 + 0.18 * still)) * Self.about(Z, 0.17 + 0.09 * go + 0.17 * max(0, swing + 0.3) * go); set(set3[1], fore, on(set3[0], S.elbow * m))
-            set(set3[2], fore * Self.about(Y, s * 0.15) * Self.about(Z, 0.05 + 0.06 * swing), on(set3[1], S.wrist * m))
+            let fore = up * Self.about(Y, s * (0.02 + 0.18 * still)) * Self.about(Z, 0.17 + 0.05 * go + 0.13 * later); set(set3[1], fore, on(set3[0], S.elbow * m))
+            set(set3[2], fore * Self.about(Y, s * 0.15) * Self.about(Z, 0.05 + 0.07 * later), on(set3[1], S.wrist * m))
         }
         // Legs reach from the hips to wherever the feet are
         for (i, s) in [Float(1), -1].enumerated() {
