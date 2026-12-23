@@ -155,6 +155,7 @@ final class Terrain {
     }
     /// Height of whichever mesh is drawn at this point.
     func ground(_ p: V2) -> Float {
+        if relief != nil { return drawnHeight(p) }      // the real-time version draws this height everywhere
         let l = p - patchMin
         let inside = l.x > 24 && l.y > 24 && l.x < patchSize - 24 && l.y < patchSize - 24
         return inside ? detailed(p) : height(p)

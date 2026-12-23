@@ -99,4 +99,4 @@ Mike wants to keep.
 - Follow the rules in CLAUDE.md. They cover original work, tools and story
   secrets.
 - Do not reveal story secrets, even to Mike. Mike wants to be surprised.
-- Run `walk check` after a change. The known failures are in to-do.md.
+- Run `walk check` after a change. Every line must say `ok`.

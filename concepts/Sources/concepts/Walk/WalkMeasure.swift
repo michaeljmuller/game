@@ -114,3 +114,50 @@ func measureCreek(_ r: WalkRenderer) -> Bool {
     }
     return ok && places > 5
 }
+
+/// Nothing heavy may float. Every stone, log and rock must reach the ground on all sides of its middle, and each
+/// separate piece must touch the ground or rest against a piece that does.
+func checkStanding(_ world: BeachWorld, ground: (V2) -> Float) {
+    for name in ["stones", "logs", "rocks"] {
+        var bad = 0, worst: Float = -9, where_ = V2(0, 0), total = 0
+        for mesh in world.groups[name]! {
+            let m = world.meshes[mesh]; var parent = Array(m.v.indices)
+            func root(_ k: Int) -> Int { var k = k; while parent[k] != k { parent[k] = parent[parent[k]]; k = parent[k] }; return k }
+            for t in stride(from: 0, to: m.i.count, by: 3) { let a = root(Int(m.i[t])); parent[root(Int(m.i[t + 1]))] = a; parent[root(Int(m.i[t + 2]))] = a }
+            var pieces: [Int: [V3]] = [:]; for k in m.v.indices { pieces[root(k), default: []].append(m.v[k].p) }
+            // Small extras such as sprouts and fungus are not what holds an object up.
+            let big = pieces.values.filter { $0.count > 600 }.map { $0.sorted { $0.y < $1.y } }, box = big.map { q in (q.reduce(q[0]) { simd_min($0, $1) }, q.reduce(q[0]) { simd_max($0, $1) }) }, all = big.flatMap { $0 }.sorted { $0.y < $1.y }
+            for p in world.place where p.mesh == mesh {
+                let c = cosf(p.angle), s = sinf(p.angle); func gap(_ v: V3) -> Float { let w = V3(v.x * c + v.z * s, v.y, -v.x * s + v.z * c) * p.scale + p.pos; return w.y - ground(V2(w.x, w.z)) }
+                var held = big.map { $0.contains { gap($0) < 0 } }, grew = true
+                while grew { grew = false; for a in big.indices where !held[a] { if big.indices.contains(where: { held[$0] && all3(box[a].0 .<= box[$0].1) && all3(box[$0].0 .<= box[a].1) }) { held[a] = true; grew = true } } }
+                var g: Float = -9; for (sx, sz) in [(1, 1), (1, -1), (-1, 1), (-1, -1)] as [(Float, Float)] { var low: Float = 9; for v in all where v.x * sx > 0 && v.z * sz > 0 { low = min(low, gap(v)); if low < 0 { break } }; g = max(g, low) }
+                total += 1; if held.contains(false) || g > 0.03 { bad += 1 }; if g > worst { worst = g; where_ = V2(p.pos.x, p.pos.z) }
+            }
+        }
+        print(String(format: "  %@ standing: %d of %d %@ float; largest gap under one side %.2f m, at %.0f, %.0f", bad == 0 ? "ok  " : "FAIL", bad, total, name, max(0, worst), where_.x, where_.y))
+    }
+}
+private func all3(_ m: SIMDMask<SIMD3<Int32>>) -> Bool { all(m) }
+
+/// How much the picture changes when detail changes. Each view is drawn twice, the second time with every change of
+/// detail happening 4% closer, which is about one step at 20 metres. The average color of small blocks is compared.
+func measureApproach(_ r: WalkRenderer, views: [(String, Camera)]) {
+    let W = 1920, H = 816, B = 12, t = r.target(W, H); r.resize(W, H, scale: 1); var sums = (0.0, 0.0, 0.0)
+    for (name, cam) in views {
+        func look(_ s: Float) -> [V3] {
+            r.detailScale = s; r.cut(); for k in 0..<40 { r.draw(cam, time: 20 + Float(k) / 2000, into: t) }
+            var px = [Float16](repeating: 0, count: W * H * 4); t.getBytes(&px, bytesPerRow: W * 8, from: MTLRegionMake2D(0, 0, W, H), mipmapLevel: 0); var o = [V3]()
+            for y in 0..<H / B { for x in 0..<W / B { var c = V3.zero; for j in 0..<B { for i in 0..<B { let k = ((y * B + j) * W + x * B + i) * 4; c += V3(Float(px[k]), Float(px[k + 1]), Float(px[k + 2])) } }; o.append(c / Float(B * B)) } }
+            do { r.save(t, out.appendingPathComponent("approach-\(name)-\(s == 1 ? "near" : "far").png")) }
+            return o
+        }
+        let a = look(1), b = look(1.04), noise = look(1.04); r.detailScale = 1; var light = 0.0, hue = 0.0, jump = 0, quiet = 0.0
+        for k in a.indices {
+            let l = max(a[k].sum(), 0.02), m = max(b[k].sum(), 0.02), d = abs(m - l) / l, c = a[k] / l - b[k] / m, h = abs(c.x) + abs(c.y) + abs(c.z)
+            light += Double(d); hue += Double(h); if d > 0.06 || h > 0.03 { jump += 1 }; quiet += Double(abs(noise[k].sum() - b[k].sum()) / m)
+        }
+        let n = Double(a.count) / 100; print(String(format: "  %@: brightness %.2f%%, color %.2f%%, blocks that jump %.2f%% (unchanged picture %.2f%%)", name, light / n, hue / n, Double(jump) / n, quiet / n)); sums.0 += light / n; sums.1 += hue / n; sums.2 += Double(jump) / n
+    }
+    let n = Double(views.count); print(String(format: "  average: brightness %.2f%%, color %.2f%%, blocks that jump %.2f%%", sums.0 / n, sums.1 / n, sums.2 / n))
+}

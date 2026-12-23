@@ -53,7 +53,7 @@ extension Mesh {
     mutating func picture(from o: V3, along d: V3, across w: V3, size S: Float, normal: V3, _ mat: Mat, _ s: Float, curved: Bool) {
         let n = cross(w, d), first = UInt32(v.count), steps = curved ? [0, 1, 2] : [0, 2]
         for iv in steps { for iu in steps {
-            let g = Float(iu) - 1, t = Float(iv) / 2, p = o + d * (S * t) + w * (S * 0.5 * g) + (curved ? n * (S * (-0.16 * t * t - 0.10 * g * g + 0.05)) : V3.zero)
+            let g = Float(iu) - 1, t = Float(iv) / 2, p = o + d * (S * t) + w * (S * 0.5 * g) + n * (S * (-0.16 * t * t - 0.10 * g * g + (curved ? 0.05 : 0.08)))        // the flat version keeps the same slant, so the crown keeps its outline
             v.append(Vertex(p, normalize(normal + w * (g * 0.25)) * Float(1 + iu + 3 * iv), mat, s))
         } }
         let k = UInt32(steps.count)

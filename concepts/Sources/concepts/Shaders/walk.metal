@@ -63,7 +63,8 @@ kernel void cull(device const Placed *P [[buffer(0)]], device const Kind *K [[bu
     lod = max(lod, min(C.minLod, k.lods - 1));
     if (lod >= k.lods) return;
     // Close to a change of detail, both levels are drawn in complementary dots, so one melts into the other.
-    float end = k.lodEnd[lod], t = (v / end - 0.80) / 0.20;
+    // Something that is about to vanish altogether thins out slowly, over half its distance.
+    float end = k.lodEnd[lod], from = lod + 1 < k.lods ? 0.72 : 0.50, t = (v / end - from) / (1 - from);
     if (C.shadowPass == 0 && t > 0 && end < 5000) {
         uint q = uint(clamp(1 - t, 0.001, 0.999) * 2047) << 20, a = C.fadeSlot + k.firstSlot + lod;
         ids[args[a].baseInstance + atomic_fetch_add_explicit(&args[a].instanceCount, 1, memory_order_relaxed)] = i | q;
@@ -225,8 +226,8 @@ static void groundLook(float3 p, float3 n, float biome, float dist, float shut, 
             float bits = fbm(p * 1.7, 4);
             float3 g = mix(float3(0.045, 0.115, 0.022), float3(0.16, 0.23, 0.05), saturate(0.5 + wob)) * (0.85 + 0.6 * bits);
             float3 litter = mix(float3(0.075, 0.045, 0.022), float3(0.24, 0.150, 0.070), saturate(0.5 + 1.3 * bits)) * (0.8 + 0.5 * vnoise(p * 21));
-            g = mix(g, litter, dist < 160 ? smoothstep(0.35, 0.8, shut + 0.4 * bits) : 0.0);
-            c = mix(c, g, green); s.n = normalize(mix(s.n, dist < 60 ? bump(p, n, 3, 0.35, 3) : n, green));
+            g = mix(g, litter, smoothstep(0.35, 0.8, shut + 0.4 * bits) * smoothstep(420.0, 160.0, dist));
+            c = mix(c, g, green); s.n = normalize(mix(s.n, dist < 60 ? bump(p, n, 3, 0.35 * saturate(2 - dist / 30), 3) : n, green));
         }
         if (dist < 30) c *= 1 + (0.55 * vnoise(p * 34) + 0.40 * vnoise(p * 90)) * smoothstep(30.0, 8.0, dist);
         c = mix(c, float3(0.88, 0.91, 0.95), snow);
@@ -236,7 +237,7 @@ static void groundLook(float3 p, float3 n, float biome, float dist, float shut, 
         float edge = 0.6 * fbm(p * 0.9, 3) + (dist < 60 ? 0.30 * vnoise(p * 3.1) + 0.22 * vnoise(p * 9) + 0.12 * vnoise(p * 27) : 0.0), path = 0.92 * smoothstep(1.50, 1.10, trailDist(p.xz) + edge) * smoothstep(0.6, 1.8, p.y);
         if (path > 0) s.albedo = mix(s.albedo, mix(float3(0.34, 0.23, 0.13), float3(0.60, 0.46, 0.30), saturate(0.5 + fbm(p * 1.7, 4))) * (1 + (0.35 * vnoise(p * 27) + 0.30 * vnoise(p * 75)) * smoothstep(35.0, 8.0, dist))
             * mix(1.0, 0.62, smoothstep(0.42, 0.60, vnoise(p * 11)) * smoothstep(25.0, 8.0, dist)), path);
-        if (path > 0 && dist < 25) s.n = normalize(mix(s.n, bump(p, n, 16, 0.30, 3), path));
+        if (path > 0 && dist < 25) s.n = normalize(mix(s.n, bump(p, n, 16, 0.30 * saturate(2 - dist / 12.5), 3), path));
     }
 }
 // Metres downstream, metres to the side, and the direction of the flow. Read by hand, because older chips cannot smooth this format.
@@ -322,7 +323,7 @@ vertex ObjOut objVertex(uint vid [[vertex_id]], uint iid [[instance_id]], consta
 static float3 leafTint(float inst) { float a = fract(inst * 7.31), b = fract(inst * 23.7); return (0.72 + 0.6 * inst) * mix(float3(0.80, 1.0, 1.25), float3(1.38, 1.04, 0.62), a) * mix(1.0, 0.82, b); }
 static void objLook(int mat, float shade, float inst, float3 lp, float3 p, float3 n, float dist, thread Surf &s) {
     switch (mat) {
-    case 3: s.albedo = float3(0.15, 0.105, 0.072) * (0.7 + 0.8 * fbm(lp * float3(22, 3, 22), 3)); if (dist < 40) s.n = bump(p, n, 14, 0.5, 2); break;
+    case 3: s.albedo = float3(0.15, 0.105, 0.072) * (0.7 + 0.8 * fbm(lp * float3(22, 3, 22), 3)); if (dist < 40) s.n = bump(p, n, 14, 0.5 * saturate(2 - dist / 20), 2); break;
     case 5: {
         rockLook(p + inst * 50, s, dist, 4.0); s.albedo *= float3(1.9, 1.75, 1.5);
         float grown = smoothstep(2.6, 5.2, p.y + 1.6 * fbm(p * 0.9 + inst * 9, 3)), moss = grown > 0 ? grown * smoothstep(0.0, 0.42, fbm(p * 1.6, 4) + 0.30 * n.y - 0.15 * (1 - grown)) : 0;
@@ -332,20 +333,20 @@ static void objLook(int mat, float shade, float inst, float3 lp, float3 p, float
         s.albedo *= mix(0.45, 1.0, smoothstep(0.10, 0.34, p.y + 0.10 * vnoise(p * 4)));
         break; }
     case 8: s.gloss = 0.8; s.albedo = float3(0.06, 0.055, 0.05); break;
-    case 9: s.albedo = mix(float3(0.040, 0.125, 0.016), float3(0.195, 0.315, 0.040), shade) * (inst < 0 ? float3(1) : leafTint(inst)); s.translucent = 0.75; s.gloss = dist < 60 ? 0.7 : 0; s.rough = 0.28; break;
-    case 10: s.albedo = mix(float3(0.045, 0.120, 0.016), float3(0.215, 0.285, 0.045), shade); s.translucent = 0.8; s.gloss = dist < 60 ? 0.9 : 0; s.rough = 0.20; break;
+    case 9: s.albedo = mix(float3(0.040, 0.125, 0.016), float3(0.195, 0.315, 0.040), shade) * (inst < 0 ? float3(1) : leafTint(inst)); s.translucent = 0.75; s.gloss = mix(0.0, 0.7, smoothstep(80.0, 25.0, dist)); s.rough = 0.28; break;
+    case 10: s.albedo = mix(float3(0.045, 0.120, 0.016), float3(0.215, 0.285, 0.045), shade); s.translucent = 0.8; s.gloss = mix(0.0, 0.9, smoothstep(80.0, 25.0, dist)); s.rough = 0.20; break;
     case 11: s.albedo = mix(mix(float3(0.13, 0.20, 0.045), float3(0.42, 0.38, 0.15), shade), mix(float3(0.06, 0.15, 0.022), float3(0.20, 0.29, 0.06), shade), smoothstep(3.0, 4.4, p.y)); s.translucent = 0.6; break;
     case 12: { float d = smoothstep(0.05, 0.5, fbm(lp * 1.7, 5)); s.albedo = mix(float3(0.84, 0.82, 0.76), float3(0.50, 0.44, 0.36), d * 0.55); s.gloss = 1; s.rough = 0.06; break; }
     case 13: { float w = smoothstep(0.18, 0.34, fbm(lp * 4.0, 5)); s.albedo = mix(float3(0.84, 0.150, 0.045), float3(0.62, 0.55, 0.48), w * 0.7); s.gloss = 1; s.rough = 0.06; break; }
     case 14: s.albedo = float3(0.015, 0.03, 0.035); s.gloss = 2.2; s.rough = 0.01; break;
     case 15: s.albedo = mix(float3(0.88, 0.05, 0.16), float3(0.98, 0.42, 0.10), shade); s.translucent = 0.6; break;
-    case 17: { float ring = 0.5 + 0.5 * vnoise(float3(0, lp.y * 9, 1)); s.albedo = float3(0.30, 0.245, 0.19) * (0.55 + 0.7 * ring) * (1 + 0.5 * fbm(lp * float3(14, 3, 14), 3)); if (dist < 40) s.n = bump(lp, n, 7, 0.25, 2); break; }
+    case 17: { float ring = 0.5 + 0.5 * vnoise(float3(0, lp.y * 9, 1)); s.albedo = float3(0.30, 0.245, 0.19) * (0.55 + 0.7 * ring) * (1 + 0.5 * fbm(lp * float3(14, 3, 14), 3)); if (dist < 40) s.n = bump(lp, n, 7, 0.25 * saturate(2 - dist / 20), 2); break; }
     case 22: {      // shells and shelf fungus
         float3 c = shade < 0.35 ? float3(0.86, 0.80, 0.70) : shade < 0.6 ? float3(0.85, 0.55, 0.42) : shade < 0.8 ? float3(0.62, 0.42, 0.34) : float3(0.80, 0.66, 0.46);
         s.albedo = shade < 0.12 ? float3(0.88, 0.835, 0.76) * (0.95 + 0.10 * vnoise(lp * 40)) : c * (0.82 + 0.35 * vnoise(lp * 160)); s.gloss = 0.6; s.rough = 0.25; break; }
-    case 23: { float g = fbm(lp * 5, 3), low = smoothstep(-0.35, 0.5, n.y); s.albedo = mix(float3(0.33, 0.29, 0.25), float3(0.70, 0.67, 0.62), saturate(0.42 + 0.7 * g + 0.25 * low)); if (dist < 30) s.n = bump(lp, n, 38, 0.16, 2); break; }
+    case 23: { float g = fbm(lp * 5, 3), low = smoothstep(-0.35, 0.5, n.y); s.albedo = mix(float3(0.33, 0.29, 0.25), float3(0.70, 0.67, 0.62), saturate(0.42 + 0.7 * g + 0.25 * low)); if (dist < 30) s.n = bump(lp, n, 38, 0.16 * saturate(2 - dist / 15), 2); break; }
     case 24: s.albedo = mix(float3(0.075, 0.055, 0.018), float3(0.17, 0.12, 0.030), shade); s.translucent = 0.35; s.gloss = 0.9; s.rough = 0.2; break;
-    case 26: s.albedo = shade > 0.95 ? float3(0.46, 0.37, 0.045) : mix(float3(0.030, 0.105, 0.010), float3(0.190, 0.350, 0.036), shade) * (0.85 + 0.3 * fract(inst * 7.31)); s.translucent = 0.55; s.gloss = dist < 60 ? 1.0 : 0.5; s.rough = 0.26; break;
+    case 26: s.albedo = shade > 0.95 ? float3(0.46, 0.37, 0.045) : mix(float3(0.030, 0.105, 0.010), float3(0.190, 0.350, 0.036), shade) * (0.85 + 0.3 * fract(inst * 7.31)); s.translucent = 0.55; s.gloss = mix(0.5, 1.0, smoothstep(80.0, 25.0, dist)); s.rough = 0.26; break;
     case 25: {      // rotting bark under moss
         float fine = saturate(1.6 - dist / 5);
         if (shade > 0.47) {      // broken wood: shade is the distance from the heart
@@ -354,10 +355,10 @@ static void objLook(int mat, float shade, float inst, float3 lp, float3 p, float
             s.albedo *= mix(0.35, 1.0, smoothstep(0.04, 0.30, rr + 0.12 * warp));
             s.albedo = mix(s.albedo, float3(0.075, 0.050, 0.034), smoothstep(0.90, 0.96, rr + 0.03 * warp));
             float green = smoothstep(0.25, 0.60, fbm(lp * 3.1 + inst * 20, 4) + 0.55 * (rr - 0.6)); s.albedo = mix(s.albedo, float3(0.075, 0.140, 0.022) * (0.6 + 0.8 * vnoise(lp * 70)), green * 0.8);
-            if (dist < 40) s.n = bump(lp, n, 26, 0.30, 2); break;
+            if (dist < 40) s.n = bump(lp, n, 26, 0.30 * saturate(2 - dist / 20), 2); break;
         }
         float3 b = float3(0.13, 0.085, 0.055) * (0.7 + 0.8 * fbm(lp * float3(4, 22, 22), 3)); float moss = smoothstep(-0.55, 0.75, n.y * 0.6 + 1.1 * fbm(lp * 2.6 + inst * 20, 4));
-        s.albedo = mix(b, float3(0.085, 0.165, 0.022) * (0.75 + 0.7 * vnoise(lp * 34)), moss); s.albedo *= mix(1.0, 0.55 + 0.9 * vnoise(lp * 150), fine); if (dist < 40) s.n = bump(lp, n, 12, 0.5, 3); if (fine > 0) s.n = normalize(mix(s.n, bump(lp, s.n, 95, 0.4, 2), fine)); break; }
+        s.albedo = mix(b, float3(0.085, 0.165, 0.022) * (0.75 + 0.7 * vnoise(lp * 34)), moss); s.albedo *= mix(1.0, 0.55 + 0.9 * vnoise(lp * 150), fine); if (dist < 40) s.n = bump(lp, n, 12, 0.5 * saturate(2 - dist / 20), 3); if (fine > 0) s.n = normalize(mix(s.n, bump(lp, s.n, 95, 0.4, 2), fine)); break; }
     default: s.albedo = 0.5;
     }
 }
@@ -381,9 +382,10 @@ fragment Pixel objFragment(ObjOut in [[stage_in]], constant Frame &F [[buffer(0)
         float3 a = cross(py, g), b = cross(g, px), t = a * ux.x + b * uy.x, u = -(a * ux.y + b * uy.y); float k = 1 / sqrt(max(max(dot(t, t), dot(u, u)), 1e-20));
         float3 q = q0 / max(pic.a, 0.25) * 2 - 1;
         s.n = normalize(normalize(in.n) * 0.85 + normalize(t * k * q.x + u * k * q.y + g * max(q.z, 0.1)) * 0.75);
-        s.translucent = 0.75; s.gloss = dist < 60 ? 0.55 : 0; s.rough = 0.42;
+        s.translucent = 0.75; s.gloss = mix(0.0, 0.55, smoothstep(80.0, 25.0, dist)); s.rough = 0.42;
     } else objLook(mat, fract(in.aux) / 0.98, in.shade, in.lp, p, n, dist, s);
     float seat = 1;
+    float near = smoothstep(70.0, 40.0, dist);
     if (dist < 70 && p.y < 4.5 && (mat == 5 || mat == 22 || mat == 23 || mat == 26) && inPatch(p.xz, F.patchBox)) {
         // Things on the beach sit in the sand: it drifts up against them, and little light reaches the join.
         float up = p.y - nearN.sample(linClamp, (p.xz - F.patchBox.xy) * F.patchBox.z).z; seat = mix(0.42, 1.0, smoothstep(0.0, mat == 26 ? 0.45 : 0.16, up));
@@ -392,6 +394,7 @@ fragment Pixel objFragment(ObjOut in [[stage_in]], constant Frame &F [[buffer(0)
             float sandy = smoothstep(3.7, 2.7, p.y - fbm(p * 0.02, 4) * 2) * smoothstep(0.9, 1.7, trailDist(p.xz)), join = smoothstep(0.075, 0.015, up + 0.05 * vnoise(p * 5) + 0.02 * vnoise(p * 23)) * smoothstep(0.1, 0.4, p.y), drift = join * smoothstep(0.55, 0.9, sandy);
             s.albedo = mix(s.albedo, mix(float3(0.060, 0.055, 0.028), float3(0.045, 0.095, 0.018), saturate(0.5 + vnoise(p * 7))), join * (1 - smoothstep(0.55, 0.9, sandy)) * 0.75); s.albedo = mix(s.albedo, paleSand(p) * 0.95, drift); s.n = normalize(mix(s.n, float3(0, 1, 0), drift * 0.7)); seat = mix(seat, 1.0, drift); }
     }
+    seat = mix(1.0, seat, near);
     if (twig < 0 && dot(s.n, -v) < 0.02) s.n = n;
     float shut = underTrees(p, p.y - in.base, F, canopy);
     float sh = shadowAt(p, s.translucent > 0 ? U.keyDir.xyz * 0.4 : n, F, S, in.pos.xy);
@@ -453,7 +456,7 @@ fragment Pixel cardFragment(CardOut in [[stage_in]], constant Frame &F [[buffer(
     float4 c = colors.sample(cs, in.uv, in.layer), t = normals.sample(cs, in.uv, in.layer);
     if (c.a < 0.38 || (FADING && faded(in.fade, in.pos.xy, F))) { discard_fragment(); return { float4(0), float2(0) }; }
     float3 n = normalize(turn(t.xyz / max(c.a, 0.3) * 2 - 1, in.angle)), v = normalize(in.wp - F.eye.xyz), alb = c.rgb / max(c.a, 0.3);
-    alb = alb * alb * 0.5 * leafTint(in.shade);
+    alb = alb * alb * 0.5; alb *= alb.r > alb.g * 1.15 ? float3(1) : leafTint(in.shade);       // flowers keep their color
     Surf s; s.albedo = alb; s.n = n; s.emit = 0; s.translucent = 0.75; s.mat = 9; s.snowy = false; s.gloss = 0; s.rough = 0.3;
     float open = saturate(t.w / max(c.a, 0.3)), shut = underTrees(in.wp, in.wp.y - in.base, F, canopy);
     float sh = shadowAt(in.wp, U.keyDir.xyz * 1.5, F, S, in.pos.xy) * mix(0.45, 1.0, open);

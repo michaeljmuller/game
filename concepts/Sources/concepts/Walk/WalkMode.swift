@@ -56,6 +56,7 @@ func walkMode() {
         for (name, n) in [("palm", "palms"), ("stone post", "stones")] { let p = world.place.first { world.groups[n]!.contains($0.mesh) }!; let c = V2(p.pos.x, p.pos.z); push(name, c, from: c + V2(-3, 2), expect: true) }
         let plane = world.place.first { world.groups["plane"]!.contains($0.mesh) }!; push("seaplane", V2(plane.pos.x, plane.pos.z), from: V2(plane.pos.x + 9, plane.pos.z + 6), expect: true)
         push("open sand", V2(3, -6), from: V2(0, 0), expect: false)
+        checkStanding(world, ground: r.ground)
         // Every animal must stay where it belongs, and shy ones must react to you.
         let zoo = Life(ground: r.ground), clock = Date(); var dry = 0, lost = 0
         for k in 0..<3600 { let t = Float(k) / 3600, z = mix(0, -110, t), you = V3(4 - Beach.inland(V2(0, z)), 1.7, z); zoo.update(1 / 60, player: you)
@@ -68,6 +69,7 @@ func walkMode() {
     case "replay": replayLog(r)
     case "here": redrawLatest(r)
     case "twigs": r.saveTwigs(out.appendingPathComponent("twigs.png"))
+    case "approach": measureApproach(r, views: [("start", stand(0, 0, -0.06, 0.055)), ("dunes", stand(9, -36, 0.9, -0.10)), ("trail", stand(15, -62, 0.28, 0.03)), ("arch", stand(33, -112, 0.25, 0.10)), ("vines", stand(29, -97, 0.55, 0.12)), ("jungle", stand(72, -88, 0.9, 0.06)), ("ring", stand(97, -99, 1.0, 0.02))])
     case "creek": if !measureCreek(r) { fail("The stream does not run downstream everywhere") }
     case "shimmer": measureShimmer(r, scale: scale)
     case "sound":

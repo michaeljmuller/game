@@ -266,7 +266,7 @@ func fern(seed: Int) -> Mesh {
     }
     return m
 }
-private func weathered(_ p: V3, _ off: Float) -> Float { 0.09 * fbm(p * 1.4 + off, 4) + 0.03 * fbm(p * 6 + off, 3) }
+func weathered(_ p: V3, _ off: Float) -> Float { 0.09 * fbm(p * 1.4 + off, 4) + 0.03 * fbm(p * 6 + off, 3) }
 func stonePost(height H: Float, seed: Int) -> Mesh {
     var m = Mesh()
     let off = Float(seed) * 13

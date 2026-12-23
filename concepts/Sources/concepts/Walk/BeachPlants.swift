@@ -19,11 +19,11 @@ enum BeachPlants {
         let a = normalize(cross(axis, abs(axis.y) > 0.9 ? V3(1, 0, 0) : V3(0, 1, 0))), b = cross(axis, a), turn = r.next() * 6.28, all = 11, step = level == 2 ? 2 : 1, bloom = r.next(), bx = r.next() * 6.28
         for k in 0..<all {
             let q = turn + Float(k) * 2.39996 + r.range(-0.15, 0.15), t = Float(k) / Float(all), lean = 0.35 + 1.05 * t + r.range(-0.1, 0.1), L = size * r.range(0.8, 1.1) * (0.65 + 0.4 * t), old = r.next()
-            if k % step != 0 { continue }
+            if k % step != 0 && !(t > 0.75 && old < 0.16) { continue }       // yellow leaves stay at every level
             let out = a * cosf(q) + b * sinf(q), d = normalize(axis * cosf(lean) + out * sinf(lean))
             leaf(&m, o + d * 0.01, d, normalize(axis * sinf(lean) - out * cosf(lean) + axis * 0.2), L * (level == 2 ? 1.25 : 1), t > 0.75 && old < 0.16 ? 1 : min(0.9, tone + 0.35 * (1 - t)), level)
         }
-        if level == 0 && bloom < 0.10 {     // small white flowers, or berries
+        if level < 2 && bloom < 0.10 {     // small white flowers, or berries
             for k in 0..<4 {
                 let q = bx + Float(k) * 1.6, c = o + axis * 0.035 + (a * cosf(q) + b * sinf(q)) * 0.03
                 if bloom < 0.05 { m.surface(6, 4, .shell, 0.1) { u, v in c + V3(sinf(v * .pi) * cosf(u * 6.283), cosf(v * .pi), sinf(v * .pi) * sinf(u * 6.283)) * 0.009 } }

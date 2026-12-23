@@ -65,7 +65,9 @@ Run each command from the `concepts` folder, after
 
     swift run -c release concepts walk check
 
-- `walk check` tests walking, collisions, animals and plant detail.
+- `walk check` tests walking, collisions, animals and plant detail, and makes sure that
+  no stone, log or rock floats.
+- `walk approach` measures how much the picture jumps when detail appears.
 - `walk shots` saves a picture from each test view. Names after the command limit
   it to some views, such as `walk shots start sea mounds`.
 - `walk bench` measures the drawing time for each frame. Close the game first,
@@ -85,7 +87,7 @@ Run each command from the `concepts` folder, after
 
 Pictures, movies and play logs go to `concepts/out`. Git does not track that folder.
 
-The three failures in `walk check` that to-do.md lists are known.
+Every line of `walk check` must say `ok`.
 
 ## Still pictures
 

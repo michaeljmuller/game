@@ -156,6 +156,23 @@ enum Jungle {
         m.surface(60, 8, .shell, s) { u, v in let b = u * 6.283, arm = 0.34 + 0.66 * powf(abs(cosf(b * 2.5)), 1.7), R = 0.13 * arm * v; return V3(cosf(b) * R, 0.035 * (1 - v * v) + 0.004, sinf(b) * R) }
         return m
     }
+    /// Old stone arch that holds itself up: wedge-shaped blocks up to a keystone, on two piers that go down into the ground.
+    static func standingArch(seed: Int) -> Mesh {
+        var m = Mesh(), r = RNG(seed); let R: Float = 2.6, spring: Float = 1.25, count = 13
+        func block(_ c: V3, _ x: V3, _ y: V3, _ half: V3, wedge: Float) {
+            let off = r.next() * 60, turn = r.range(-0.04, 0.04), shift = V3(0, 0, r.range(-0.035, 0.035)), size = half * V3(r.range(0.95, 1.05), 1, r.range(0.94, 1.06))
+            m.surface(44, 32, .rock, r.next()) { u, v in
+                let th = u * 2 * .pi, ph = v * .pi, d = V3(sinf(ph) * cosf(th), cosf(ph), sinf(ph) * sinf(th)), b = d / powf(powf(abs(d.x), 7) + powf(abs(d.y), 7) + powf(abs(d.z), 7), 1 / 7)
+                let q = (x * (b.x * size.x + turn * b.z * size.z) + y * (b.y * size.y * (1 + wedge * b.x)) + V3(0, 0, b.z * size.z)) * (1 + 1.3 * weathered(b * 0.5 + c, off)); return c + shift + q
+            }
+        }
+        for k in 0..<count {
+            let a = (Float(k) + 0.5) / Float(count) * .pi, out = V3(cosf(a), sinf(a), 0), key = k == count / 2
+            block(out * (R + (key ? 0.05 : 0)) + V3(0, spring, 0), out, V3(-sinf(a), cosf(a), 0), V3(key ? 0.46 : 0.36, .pi * R / Float(count) / 2 * 1.05, key ? 0.44 : 0.40), wedge: 0.14)
+        }
+        for side: Float in [-1, 1] { for k in 0..<6 { block(V3(side * R, spring - 0.29 - 0.58 * Float(k), 0), V3(side, 0, 0), V3(0, 1, 0), V3(0.38 + 0.012 * Float(k), 0.305, 0.42 + 0.012 * Float(k)), wedge: 0) } }
+        return m
+    }
     /// Rock rounded by water and weather. Broken faces meet in soft edges, and the widest part stands above the ground,
     /// so the sides go down steeply instead of spreading out like a tent.
     static func wornRock(_ kind: Int, detail: Int) -> Mesh {
@@ -267,18 +284,18 @@ enum Jungle {
         let palmAt = old.groups["palms"]!, palms = add("palms", palmAt.map { ObjectKind(lods: [old.meshes[$0]], ends: [140, 9000], card: true, trunk: 0.24, canopy: 1.5) })
         let rocks = add("rocks", (0..<5).map { ObjectKind(lods: [wornRock($0, detail: 80), wornRock($0, detail: 26)], ends: [14, 420], solid: true) })
         let plane = add("plane", old.groups["plane"]!.map { one(old.meshes[$0], 2500, solid: true) })
-        let stones = add("stones", old.groups["stones"]!.map { one(old.meshes[$0], 900, solid: true) } + [stonePost(height: 2.2, seed: 15), stonePost(height: 2.9, seed: 16), stonePost(height: 1.5, seed: 17)].map { one($0, 400, solid: true) })
-        let ferns = add("ferns", old.groups["ferns"]!.map { one(old.meshes[$0], 85) } + [lushFern(size: 0.9, trunk: 0, count: 17, seed: 1), lushFern(size: 0.6, trunk: 0, count: 13, seed: 3)].map { one($0, 45) })
-        let treeFerns = add("tree ferns", [lushFern(size: 2.0, trunk: 3.0, count: 17, seed: 4), lushFern(size: 1.7, trunk: 1.7, count: 15, seed: 5)].map { ObjectKind(lods: [$0], ends: [75], trunk: 0.12) })
-        let big = add("big leaves", [(1.7, 9, 6), (1.1, 7, 7), (2.5, 11, 8)].map { h, n, s in ObjectKind(lods: [heartLeaves(height: h, count: n, seed: s, fine: true), heartLeaves(height: h, count: n, seed: s, fine: false)], ends: [14, 95]) } + [one(paddlePlant(height: 2.9, seed: 8, flowers: false), 70), one(paddlePlant(height: 1.7, seed: 7, flowers: true), 60)])
+        let stones = add("stones", old.groups["stones"]!.enumerated().map { one($0.offset == 2 ? standingArch(seed: 7) : old.meshes[$0.element], 900, solid: true) } + [stonePost(height: 2.2, seed: 15), stonePost(height: 2.9, seed: 16), stonePost(height: 1.5, seed: 17)].map { one($0, 400, solid: true) })
+        let ferns = add("ferns", old.groups["ferns"]!.map { one(old.meshes[$0], 125) } + [lushFern(size: 0.9, trunk: 0, count: 17, seed: 1), lushFern(size: 0.6, trunk: 0, count: 13, seed: 3)].map { one($0, 80) })
+        let treeFerns = add("tree ferns", [lushFern(size: 2.0, trunk: 3.0, count: 17, seed: 4), lushFern(size: 1.7, trunk: 1.7, count: 15, seed: 5)].map { ObjectKind(lods: [$0], ends: [130], trunk: 0.12) })
+        let big = add("big leaves", [(1.7, 9, 6), (1.1, 7, 7), (2.5, 11, 8)].map { h, n, s in ObjectKind(lods: [heartLeaves(height: h, count: n, seed: s, fine: true), heartLeaves(height: h, count: n, seed: s, fine: false)], ends: [14, 130]) } + [one(paddlePlant(height: 2.9, seed: 8, flowers: false), 110), one(paddlePlant(height: 1.7, seed: 7, flowers: true), 100)])
         let grass = add("grass", [
             duneGrass(blades: 120, height: 0.35...0.95, spread: 0.22, droop: 0.2...0.7, dry: 0.0...0.9, heads: 0, seed: 120), duneGrass(blades: 170, height: 0.6...1.35, spread: 0.30, droop: 0.4...1.0, dry: 0.2...0.8, heads: 14, seed: 121),
             duneGrass(blades: 46, height: 0.15...0.5, spread: 0.13, droop: 0.2...0.9, dry: 0.0...0.5, heads: 0, seed: 122), duneGrass(blades: 70, height: 0.3...0.8, spread: 0.18, droop: 0.6...1.3, dry: 0.75...1.0, heads: 4, seed: 123),
             duneGrass(blades: 90, height: 0.10...0.30, spread: 0.42, droop: 0.3...1.1, dry: 0.0...0.45, heads: 0, seed: 124), duneGrass(blades: 28, height: 0.7...1.5, spread: 0.10, droop: 0.15...0.5, dry: 0.4...1.0, heads: 9, seed: 125)].map { one($0, 95) })
-        let creepers = add("creepers", (0..<3).map { one(creeper(seed: 130 + $0), 80) })
-        let shell = add("shells", (0..<4).map { one(shells(count: [26, 14, 40, 9][$0], seed: 140 + $0), 26) })
+        let creepers = add("creepers", (0..<3).map { one(creeper(seed: 130 + $0), 120) })
+        let shell = add("shells", (0..<4).map { one(shells(count: [26, 14, 40, 9][$0], seed: 140 + $0), 45) })
         let drift = add("driftwood", [(3.6, 0.17, 4, 1), (2.1, 0.09, 3, 2), (1.0, 0.035, 2, 3), (5.2, 0.27, 3, 4), (0.6, 0.02, 1, 5)].map { L, R, n, s in one(driftwood(length: L, radius: R, arms: n, seed: 150 + s), L > 2 ? 260 : 60, solid: R > 0.2) })
-        let weed = add("seaweed", (0..<3).map { one(seaweed(seed: 160 + $0), 45) }), star = add("starfish", (0..<3).map { one(starfish(seed: 170 + $0), 30) })
+        let weed = add("seaweed", (0..<3).map { one(seaweed(seed: 160 + $0), 75) }), star = add("starfish", (0..<3).map { one(starfish(seed: 170 + $0), 55) })
         let moundSize: [(R: Float, H: Float)] = [(2.3, 1.55), (1.7, 1.25), (2.9, 1.75), (1.15, 0.85)]
         var beachMade = [Mesh](repeating: Mesh(), count: 18)
         beachMade.withUnsafeMutableBufferPointer { b in nonisolated(unsafe) let b = b
@@ -286,15 +303,18 @@ enum Jungle {
         }
         let mounds = add("mounds", (0..<4).map { ObjectKind(lods: Array(beachMade[$0 * 3..<$0 * 3 + 3]), ends: [9, 26, 420], trunk: moundSize[$0].R * 0.82) })
         let crooked = add("beach trees", (0..<2).map { ObjectKind(lods: Array(beachMade[12 + $0 * 3..<15 + $0 * 3]), ends: [9, 26, 420], trunk: 0.22) })
-        let seedlings = add("seedlings", (0..<3).map { one(BeachPlants.seedling(seed: 220 + $0), 40) })
+        let seedlings = add("seedlings", (0..<3).map { one(BeachPlants.seedling(seed: 220 + $0), 70) })
         let young = add("young palms", [(0.9, 0.1, 1), (1.7, 0.35, 2)].map { h, l, s in ObjectKind(lods: [palm(height: h, lean: l, seed: 230 + s, nuts: 0)], ends: [200], trunk: 0.2) })
         let fans = add("fan palms", [2.4, 3.4].map { ObjectKind(lods: [BeachPlants.fanPalm(height: $0, seed: Int($0 * 100))], ends: [240], trunk: 0.16) })
-        let conches = add("conches", (0..<3).map { one(BeachPlants.conch(seed: 240 + $0), 45) })
+        let conches = add("conches", (0..<3).map { one(BeachPlants.conch(seed: 240 + $0), 75) })
         let stumps = add("stumps", (0..<2).map { ObjectKind(lods: [BeachPlants.stump(seed: 250 + $0, level: 0), BeachPlants.stump(seed: 250 + $0, level: 1)], ends: [22, 400], solid: true) })
         let logs = add("logs", [(7, 0.42, 1), (4.2, 0.30, 2), (10, 0.62, 3)].map { L, R, s in ObjectKind(lods: [fallenLog(length: L, radius: R, seed: 180 + s, level: 0), fallenLog(length: L, radius: R, seed: 180 + s, level: 1)], ends: [16, 130], solid: true) })
 
         var r = RNG(4242)
-        func put(_ mesh: Int, _ p: V2, _ s: Float = 1, sink: Float = 0.05, angle: Float? = nil) { world.place.append(Placement(mesh: mesh, pos: V3(p.x, land.ground(p) - sink, p.y), angle: angle ?? r.next() * 6.28, scale: s, shade: r.next())) }
+        func put(_ mesh: Int, _ p: V2, _ s: Float = 1, sink: Float = 0.05, angle: Float? = nil) {
+            // On a slope a rock settles until its downhill side is in the ground too.
+            var sink = sink; if (rocks..<rocks + 5).contains(mesh) { let y = land.ground(p); sink += [V2(1, 0), V2(-1, 0), V2(0, 1), V2(0, -1)].map { max(0, y - land.ground(p + $0 * (s * 0.8))) }.max()! * 0.85 }
+            world.place.append(Placement(mesh: mesh, pos: V3(p.x, land.ground(p) - sink, p.y), angle: angle ?? r.next() * 6.28, scale: s, shade: r.next())) }
         func pick(_ first: Int, _ n: Int) -> Int { first + min(n - 1, Int(r.next() * Float(n))) }
         let field = Jungle.field
 
@@ -305,7 +325,10 @@ enum Jungle {
             if let k = inside("plane") { n.mesh = plane + k; world.place.append(n) }
             else if let k = inside("stones") { n.mesh = stones + k; world.place.append(n) }
             else if let k = inside("palms") { if stream(q).d > 2 { n.mesh = palms + k; world.place.append(n) } }
-            else if let k = inside("rocks") { n.mesh = rocks + k; world.place.append(n) }
+            else if let k = inside("rocks") {
+                // The land here was reshaped since these were placed, so set them down again.
+                let y = [V2(0, 0), V2(1, 0), V2(-1, 0), V2(0, 1), V2(0, -1)].map { land.ground(q + $0 * (n.scale * 0.8)) }.min()!; n.mesh = rocks + k; n.pos.y = min(n.pos.y, y - n.scale * 0.12); world.place.append(n)
+            }
             else if let k = inside("ferns") { if open(q) > 0.8 { n.mesh = ferns + k; world.place.append(n) } }
             else if inside("trees") != nil {
                 let walk = q.x > -330 && q.x < 330 && q.y > -470, wood = field(q, 36, 40), kind = field(q, 24, 50), x = r.next()
@@ -345,7 +368,7 @@ enum Jungle {
                 func along(_ a: Float) -> [V2] { [-1, -0.5, 0, 0.5, 1].map { p + V2(cosf(a), -sinf(a)) * (half * $0) } }
                 func cost(_ a: Float) -> Float { let q = along(a), h = q.map { land.ground($0) }; return h.max()! - h.min()! + (q.contains { Beach.trail($0) < 1.8 || side($0) < 0.9 } ? 50 : 0) }
                 let a = (0..<24).map { first + Float($0) * .pi / 24 }.min { cost($0) < cost($1) }!, low = along(a).map { land.ground($0) }.min()!
-                if cost(a) < 1.2 { put(k, p, size, sink: 0.04 + 0.7 * (land.ground(p) - low), angle: a); if Jungle.logSpot == nil || length(p - V2(30, -80)) < length(Jungle.logSpot! - V2(30, -80)) { Jungle.logSpot = p; Jungle.logEnd = along(a)[4] } }
+                if cost(a) < 1.2 { put(k, p, size, sink: 0.05 + 0.9 * (land.ground(p) - low), angle: a); if Jungle.logSpot == nil || length(p - V2(30, -80)) < length(Jungle.logSpot! - V2(30, -80)) { Jungle.logSpot = p; Jungle.logEnd = along(a)[4] } }
                 else { _ = r.next() }
             }
             else if x < 0.089 + 0.02 * wet { let s = 0.10 + 1.0 * powf(r.next(), 5); if o > s + 0.6 || s < 0.3 { put(pick(rocks, 5), p, s, sink: s * 0.28) } }
@@ -354,6 +377,8 @@ enum Jungle {
         }
         // Stones along the stream, and stepping stones where the trail crosses it.
         for _ in 0..<5_000 { let p = V2(r.range(-34, 134), r.range(-200, -140)), d = stream(p).d; if d > 0.35 && d < 1.7 && r.next() < 0.35 { let s = 0.05 + 0.32 * powf(r.next(), 3); put(pick(rocks, 5), p, s, sink: s * 0.3) } }
+        // Two blocks that fell from the top of the arch long ago.
+        put(rocks + 2, V2(37.6, -135.9), 0.42, sink: 0.14); put(rocks + 4, V2(45.4, -136.2), 0.34, sink: 0.12)
         // The old ring: some stones stand, some have fallen.
         for k in 0..<9 where k != 6 { let a = Float(k) * 0.698 + 0.3; put(stones + 3 + k % 3, ring + V2(cosf(a), sinf(a)) * 6.2, r.range(0.9, 1.25), sink: k % 4 == 1 ? 1.5 : 0.35) }
 

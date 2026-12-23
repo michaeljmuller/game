@@ -29,6 +29,8 @@ final class WalkRenderer {
     let dev: MTLDevice, queue: MTLCommandQueue, land: Terrain
     private var render: [String: MTLRenderPipelineState] = [:], compute: [String: MTLComputePipelineState] = [:]
     private var vb: MTLBuffer!, ib: MTLBuffer!, placed: MTLBuffer!, kindBuf: MTLBuffer!, grid: MTLBuffer!, gridIdx: MTLBuffer!, ringIdx: MTLBuffer!, layerBuf: MTLBuffer!
+    /// 1 in play. Larger values change detail sooner, which the approach test uses.
+    var detailScale: Float = 1
     private var gridCount = 0, ringCount = 0, placedCount = 0
     private struct Slot { var start: UInt32, count: UInt32, base: Int32, capacity: Int, card: Bool, cut: Bool }
     private var slots: [Slot] = [], slotBase: [UInt32] = []
@@ -419,7 +421,7 @@ final class WalkRenderer {
         let ce = cb.makeComputeCommandEncoder()!
         ce.setComputePipelineState(compute["cull"]!); ce.setBuffer(placed, offset: 0, index: 0); ce.setBuffer(kindBuf, offset: 0, index: 1); ce.setBuffer(args, offset: 0, index: 3); ce.setBuffer(idBuf, offset: 0, index: 4)
         func cull(_ c: CullData) { var c = c; c.count = UInt32(placedCount); ce.setBytes(&c, length: MemoryLayout<CullData>.stride, index: 2); ce.dispatchThreads(MTLSize(width: placedCount, height: 1, depth: 1), threadsPerThreadgroup: MTLSize(width: 64, height: 1, depth: 1)) }
-        cull(CullData(plane: Self.planes(plain, far: false), eye: SIMD4(cam.eye, 0), lodScale: 1, fadeSlot: UInt32(5 * S)))
+        cull(CullData(plane: Self.planes(plain, far: false), eye: SIMD4(cam.eye, 0), lodScale: detailScale, fadeSlot: UInt32(5 * S)))
         for c in fresh { cull(CullData(plane: Self.planes(cascadeM[c], far: true), eye: SIMD4(cam.eye, 0), firstSlot: UInt32((c + 1) * S), minLod: cascadeLod[c], reach: cascadeHalf[c] * 1.5 + 60, shadowPass: 1)) }
         ce.endEncoding()
 
