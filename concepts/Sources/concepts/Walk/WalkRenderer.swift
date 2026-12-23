@@ -31,6 +31,8 @@ final class WalkRenderer {
     private var vb: MTLBuffer!, ib: MTLBuffer!, placed: MTLBuffer!, kindBuf: MTLBuffer!, grid: MTLBuffer!, gridIdx: MTLBuffer!, ringIdx: MTLBuffer!, layerBuf: MTLBuffer!
     /// 1 in play. Larger values change detail sooner, which the approach test uses.
     var detailScale: Float = 1
+    /// Stops the eye from adjusting to shade, so that a test can compare brightness.
+    var steadyEye = false
     private var gridCount = 0, ringCount = 0, placedCount = 0
     private struct Slot { var start: UInt32, count: UInt32, base: Int32, capacity: Int, card: Bool, cut: Bool }
     private var slots: [Slot] = [], slotBase: [UInt32] = []
@@ -412,7 +414,7 @@ final class WalkRenderer {
 
         placeAnimals(cam.eye)
         // Your eyes adjust to the shade.
-        let shade = shadeAt(V2(cam.eye.x, cam.eye.z)); adapt = prevPlain == nil ? shade : adapt + (shade - adapt) * 0.02; U.exposure *= 1 + 1.35 * adapt
+        let shade = shadeAt(V2(cam.eye.x, cam.eye.z)); adapt = prevPlain == nil ? shade : adapt + (shade - adapt) * 0.02; if !steadyEye { U.exposure *= 1 + 1.35 * adapt }
         let cb = queue.makeCommandBuffer()!, args = argBufs[frameNo % 3], S = slots.count, FS = MemoryLayout<FrameData>.stride, US = MemoryLayout<Uniforms>.stride
         let ap = args.contents().assumingMemoryBound(to: UInt32.self)
         for v in 0..<Self.views { for (s, q) in slots.enumerated() {

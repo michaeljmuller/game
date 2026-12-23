@@ -70,6 +70,7 @@ func walkMode() {
     case "here": redrawLatest(r)
     case "twigs": r.saveTwigs(out.appendingPathComponent("twigs.png"))
     case "approach": measureApproach(r, views: [("start", stand(0, 0, -0.06, 0.055)), ("dunes", stand(9, -36, 0.9, -0.10)), ("trail", stand(15, -62, 0.28, 0.03)), ("arch", stand(33, -112, 0.25, 0.10)), ("vines", stand(29, -97, 0.55, 0.12)), ("jungle", stand(72, -88, 0.9, 0.06)), ("ring", stand(97, -99, 1.0, 0.02))])
+    case "trees": if !measureTrees(r, world) { fail("Trees change brightness with distance") }
     case "creek": if !measureCreek(r) { fail("The stream does not run downstream everywhere") }
     case "shimmer": measureShimmer(r, scale: scale)
     case "sound":

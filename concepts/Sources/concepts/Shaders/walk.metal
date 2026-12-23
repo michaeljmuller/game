@@ -110,11 +110,13 @@ vertex GroundOut groundVertex(uint vid [[vertex_id]], uint level [[instance_id]]
     return o;
 }
 
+constant float LEAF_LIFT = 0.35, CARD_SUN = 0.60;
 // ---------- light ----------
-static float shadowAt(float3 p, float3 n, constant Frame &F, depth2d_array<float> S, float2 px) {
+// lift: metres to move toward the sun before testing. Zero lets each shadow area choose its own along n.
+static float shadowAt(float3 p, float3 n, constant Frame &F, depth2d_array<float> S, float2 px, float lift = 0) {
     float2 d = abs(p.xz - F.eye.xz);
     for (int c = 0; c < 4; c++) {
-        float3 q = p + n * F.cascade[c] * (c == 0 ? 0.0022 : 0.0016);
+        float3 q = p + n * (lift > 0 ? lift : F.cascade[c] * (c == 0 ? 0.0022 : 0.0016));
         float4 s = F.shadow[c] * float4(q, 1);
         if (max(abs(s.x), abs(s.y)) > 0.94) continue;
         float2 uv = s.xy * float2(0.5, -0.5) + 0.5;
@@ -397,7 +399,8 @@ fragment Pixel objFragment(ObjOut in [[stage_in]], constant Frame &F [[buffer(0)
     seat = mix(1.0, seat, near);
     if (twig < 0 && dot(s.n, -v) < 0.02) s.n = n;
     float shut = underTrees(p, p.y - in.base, F, canopy);
-    float sh = shadowAt(p, s.translucent > 0 ? U.keyDir.xyz * 0.4 : n, F, S, in.pos.xy);
+    // Tree leaves shade each other equally at every distance, so a tree does not darken as you walk up to it.
+    float sh = twig >= 0 ? shadowAt(p, U.keyDir.xyz, F, S, in.pos.xy, mix(0.04, LEAF_LIFT, smoothstep(3.0, 14.0, dist))) : shadowAt(p, s.translucent > 0 ? U.keyDir.xyz * 0.4 : n, F, S, in.pos.xy);
     // Leaves deep inside a crown get less sky.
     float inner = mat == 26 ? 0.40 + 0.60 * smoothstep(0.0, 0.45, fract(in.aux)) : mat == 9 || mat >= 27 ? 0.55 + 0.45 * smoothstep(-0.2, 0.9, s.n.y * 0.5 + fract(in.aux)) : 1.0;
     if (max(abs(p.x - F.eye.x), abs(p.z - F.eye.z)) > F.cascade.w * 0.9) sh = (1 - 0.8 * shut) * mix(0.35, 1.0, inner);
@@ -459,8 +462,9 @@ fragment Pixel cardFragment(CardOut in [[stage_in]], constant Frame &F [[buffer(
     alb = alb * alb * 0.5; alb *= alb.r > alb.g * 1.15 ? float3(1) : leafTint(in.shade);       // flowers keep their color
     Surf s; s.albedo = alb; s.n = n; s.emit = 0; s.translucent = 0.75; s.mat = 9; s.snowy = false; s.gloss = 0; s.rough = 0.3;
     float open = saturate(t.w / max(c.a, 0.3)), shut = underTrees(in.wp, in.wp.y - in.base, F, canopy);
-    float sh = shadowAt(in.wp, U.keyDir.xyz * 1.5, F, S, in.pos.xy) * mix(0.45, 1.0, open);
-    if (max(abs(in.wp.x - F.eye.x), abs(in.wp.z - F.eye.z)) > F.cascade.w * 0.9) sh = (1 - 0.8 * shut) * mix(0.35, 1.0, open);
+    // Far trees cast no real shadows on each other, so one estimate is used for all of them. CARD_SUN is tuned with
+    // walk trees, to match the real trees at the distance where they change over.
+    float sh = (1 - 0.8 * shut) * mix(0.45, 1.0, open) * CARD_SUN;
     Pixel o; o.color = float4(haze(light(s, in.wp, n, v, sh, (1 - 0.8 * shut) * open, U, sky), in.wp, F, sky), 1);
     o.motion = motionOf(in.cur, in.old, F); return o;
 }
