@@ -111,6 +111,29 @@ Pictures, movies and play logs go to `concepts/out`. Git does not track that fol
 
 Every line of `walk check` must say `ok`.
 
+## Change how the man walks
+
+    swift run -c release concepts figure
+
+This opens a window with stick figures. One is the man in the game, and the other is a
+recorded person. They walk in step. The sliders change the man's walk at once. "Save for
+the game" writes `concepts/gait.json`, which the game reads when it opens. Without that
+file, the game uses the normal settings. Drag the picture to turn it. The space bar stops
+and starts the walk, and the right arrow key shows the next moment.
+
+- `figure compare` prints how the man's walk differs from the recorded walks. Add `curves`
+  for every detail, or a folder name to compare with other recordings.
+- `figure film` saves `out/figures.gif`, which shows the man next to a recorded person.
+- `figure fit` calculates the average walk of the people in `assets/motion/cmu/average`
+  and writes it to `Figure/WalkCurves.swift`.
+
+The figures use the same code as the game, `Walk/Person.swift`, so nothing has to be copied.
+`Figure/Gait.swift` holds the settings. The recordings are not part of the game. Only the
+averaged curves are. To add a recording of a walk in a straight line, put its BVH file in
+`assets/motion/cmu/other`, and record it in third-party.md:
+
+    curl -LO https://raw.githubusercontent.com/meshula/cmu-mocap/HEAD/data/104/104_19.bvh
+
 ## Find out why a frame was slow
 
 The game records every frame that lasted longer than 20 ms while a window is open. A

@@ -37,6 +37,8 @@ Walking on the beach, in real time
   detail levels, and compare the average with the version before.
 - Before a build, look for an open game window. A build replaces the running program, and
   walk bench is wrong while the game is open. Use --scratch-path to build elsewhere.
+- cd concepts && swift run -c release concepts figure opens stick figures with sliders, to change
+  how the man walks next to a recorded person.
 - walk here redraws the last view, to see what the player is looking at.
 
 Documents

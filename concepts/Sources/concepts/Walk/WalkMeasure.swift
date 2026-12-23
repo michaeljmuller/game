@@ -115,7 +115,7 @@ func checkPeople(_ r: WalkRenderer, _ world: BeachWorld) -> Bool {
         let s = p.soles(); for i in 0..<2 where now[i] != nil { gap = max(gap, s[i]) }; deep = max(deep, -s.min()!)
         for (t, h, f) in [(Bone.thighR, Bone.shinR, Bone.footR), (.thighL, .shinL, .footL)] { func at(_ b: Bone, _ j: Bone) -> V3 { let q = p.bones[b.rawValue] * SIMD4(PersonShape.joint(j), 1); return V3(q.x, q.y, q.z) }; stretch = max(stretch, length(at(t, h) - at(h, h)), length(at(h, f) - at(f, f))) }
         // While he walks, some part of the legs must always be on the move, or he seems to stop at each step.
-        if k == 0 { let a = [Bone.footR, .footL].map { b -> V3 in let v = p.bones[b.rawValue] * SIMD4(PersonShape.joint(b), 1); return V3(v.x, v.y, v.z) }; if p.speed > 1.2 { rest = min(rest, (length(a[0] - ankles[0]) + length(a[1] - ankles[1])) * 60) }; ankles = a }
+        if k == 0 { let a = [Bone.footR, .footL].map { b -> V3 in let v = p.bones[b.rawValue] * SIMD4(PersonShape.joint(b), 1); return V3(v.x, v.y, v.z) }; if p.speed > 0.98 * p.gait.pace { rest = min(rest, (length(a[0] - ankles[0]) + length(a[1] - ankles[1])) * 60) }; ankles = a }
         last[k] = now; if w.blocked(p.pos) { hit += 1 }; low = min(low, r.ground(p.pos))
     } }
     let ok = slide < 0.001 && gap < 0.03 && deep < 0.05 && stretch < 0.01 && hit == 0 && low > 0.02 && all[0].turned > 2 && rest > 0.65
