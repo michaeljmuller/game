@@ -63,8 +63,8 @@ kernel void cull(device const Placed *P [[buffer(0)]], device const Kind *K [[bu
     lod = max(lod, min(C.minLod, k.lods - 1));
     if (lod >= k.lods) return;
     // Close to a change of detail, both levels are drawn in complementary dots, so one melts into the other.
-    // Something that is about to vanish altogether thins out slowly, over half its distance.
-    float end = k.lodEnd[lod], from = lod + 1 < k.lods ? 0.72 : 0.50, t = (v / end - from) / (1 - from);
+    // Something that is about to vanish altogether thins out over the last third of its distance.
+    float end = k.lodEnd[lod], from = lod + 1 < k.lods ? 0.72 : 0.68, t = (v / end - from) / (1 - from);
     if (C.shadowPass == 0 && t > 0 && end < 5000) {
         uint q = uint(clamp(1 - t, 0.001, 0.999) * 2047) << 20, a = C.fadeSlot + k.firstSlot + lod;
         ids[args[a].baseInstance + atomic_fetch_add_explicit(&args[a].instanceCount, 1, memory_order_relaxed)] = i | q;

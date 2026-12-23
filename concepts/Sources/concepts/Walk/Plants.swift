@@ -102,7 +102,7 @@ struct Species {
         }
         return m
     }
-    func vineKind() -> ObjectKind { ObjectKind(lods: [mesh(share: 1, shaped: true, sides: 9, vinesOnly: true), mesh(share: 1, shaped: false, sides: 9, vinesOnly: true)], ends: [20, 115]) }
+    func vineKind() -> ObjectKind { ObjectKind(lods: [mesh(share: 1, shaped: true, sides: 9, vinesOnly: true), mesh(share: 1, shaped: false, sides: 9, vinesOnly: true)], ends: [20, 92]) }
     func kind(_ ends: [Float], card: Bool, solid: Bool = true) -> ObjectKind {
         ObjectKind(lods: [mesh(share: 1, shaped: true, sides: 9), mesh(share: height < 6 ? 0.85 : 0.80, shaped: false, sides: 6), mesh(share: height < 6 ? 0.68 : 0.56, shaped: false, sides: 4, twigs: height > 25)], ends: ends, card: card, trunk: solid ? height * trunk * 1.25 + 0.03 : 0, canopy: card ? height * 0.42 : 0)
     }
