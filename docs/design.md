@@ -328,6 +328,9 @@ Players need visible bodies. Flight suits, sun hats and goggles avoid realistic 
 Everyone was on the plane. Clues go in a shared journal, and guests cannot dismantle your
 work unless you allow it.
 
+The man on the beach is the start of these bodies. Mike has not decided whether the game has
+characters that the computer controls. Do not add more of them until Mike decides.
+
 
 TECHNOLOGY
 

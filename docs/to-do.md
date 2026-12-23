@@ -27,6 +27,10 @@ in order of priority. The long-term order of work is in design.md.
 - Two copies of one man are on the beach, as a first test. One walks along the water and
   the other stands near the start. They look at a player who is close.
 - Rough ground makes a walk uneven, but nobody walks in the forest or on rocks yet.
+- The models are needed as bodies for the players in multiplayer. Mike has not decided
+  whether they are also characters in the game.
+- For multiplayer, the bodies must also run, jump, swim, use tools and carry things. Players
+  must be able to look different from each other.
 - They do not talk, make footstep sounds or leave footprints yet.
 - The clothes do not move on their own in the wind.
 
