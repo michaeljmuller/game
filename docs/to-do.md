@@ -9,9 +9,6 @@ in order of priority. The long-term order of work is in design.md.
   trees) change slightly in size or fullness with distance.
 - The game uses about 4 GB of memory. That is too much for an 8 GB Mac, an iPhone or
   an iPad. The largest parts are not measured yet.
-- `walk bench` gave 20.6 ms for each frame at 5120 x 2160 after the new leaves, and
-  12.2 ms before them. The game window did not show the same slowdown at 3112 x 1750.
-  The cause is not known. Repeat the test with nothing else open.
 - The first second after the start has a short stutter.
 
 ## Beach
@@ -19,6 +16,10 @@ in order of priority. The long-term order of work is in design.md.
 - Show the footprints of the player in the sand.
 - Give the conch shells a pink inside. The first attempt looked wrong.
 - Make the clouds and their shadows move.
+
+## Creek
+
+- Make the water sharper up close, and make it splash around the stones.
 
 ## Forest
 
