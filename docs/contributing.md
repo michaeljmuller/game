@@ -19,6 +19,40 @@ is waiting for the player to make it beautiful.
 
 The pictures in concept-art.md show the look to aim for in each region.
 
+## How the regions fit together
+
+The goal is one large island that holds a beach, an overgrown valley, a mesa
+desert and a snowy peak. Such different places cannot exist on one real island.
+That is a clue to the mystery.
+
+- The player crashes at the beach and can walk to every other region from there,
+  in any order. Something in each region makes the player curious about others.
+- Each region has its own materials, creatures, building styles and night sky.
+  The player never needs one region's materials to enter, live in or heal another.
+- Each region has places that are damaged in their own way. The player builds or
+  repairs something, and nature recovers in stages. The burning and healed valley
+  pictures show one place before and after.
+- What the player finds in the regions explains, piece by piece, what happened
+  on the island.
+
+The beach comes first. Gathering, building, hunger and healing must work there
+before the other regions become places to explore. The regions, the paths between
+them and the order of work are described in design.md.
+
+## Beyond the island
+
+The island is the first place, not the only one. Much later, expansions can take
+the player to the old space station that crosses the sky, and then to alien
+worlds. Do not build these yet. They matter now for two reasons:
+
+- The station is part of the design from the start. It passes overhead from time to
+  time, without an announcement or a marker, so that players wonder about it.
+- The game rules and saved games must not assume that there is only one place,
+  one sky or one set of regions.
+
+Every new world follows the same vision: sunny, beautiful or waiting to be
+healed, and low stakes.
+
 ## Difficulty
 
 Mike wants low stakes.
