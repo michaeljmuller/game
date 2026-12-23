@@ -238,7 +238,8 @@ MYSTERY
 
 You are alone in solo play (assumed). Other people were here before you, in different eras,
 and are known only by their camps, machines and unfinished repairs. A radio voice may come
-later.
+later. In December 2026, Mike asked for a man on the beach as a first test of people. How
+people fit into the story is not decided.
 
 Mike should be able to be surprised, so:
 - Several complete backstories are written, and each new world secretly picks one.

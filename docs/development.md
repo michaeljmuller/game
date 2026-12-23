@@ -40,6 +40,8 @@ to start:
 - `Ferns.swift` makes the ferns, and the soft grass around rocks, logs and trees.
 - `Twigs.swift` draws the leaves and flowers.
 - `Life.swift` controls the animals.
+- `Person.swift` decides where the people walk and how they move. `PersonShape.swift` makes
+  the body, the face and the clothes.
 - `Ambience.swift` makes the sound.
 - `Walker.swift` controls how the player moves.
 
@@ -67,7 +69,7 @@ Run each command from the `concepts` folder, after
 
     swift run -c release concepts walk check
 
-- `walk check` tests walking, collisions, animals and plant detail, and makes sure that
+- `walk check` tests walking, collisions, animals, people and plant detail, and makes sure that
   no stone, log or rock floats.
 - `walk approach` measures how much the picture jumps when detail appears.
 - `walk shots` saves a picture from each test view. Names after the command limit
@@ -84,6 +86,8 @@ Run each command from the `concepts` folder, after
 - `walk creek` makes sure that the water of the creek is level from bank to bank and
   that its ripples move downstream.
 - `walk animals` takes a close picture of each animal.
+- `walk people` takes pictures of the man on the beach, and of the steps of the man who
+  walks. Names limit it, such as `walk people face step0`.
 - `walk twigs` saves the leaf pictures and measures them.
 - `walk sound` tests the sound without playing it.
 - `walk movie` records a walk with sound.

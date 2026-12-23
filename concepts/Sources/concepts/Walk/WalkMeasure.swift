@@ -70,6 +70,42 @@ func redrawLatest(_ r: WalkRenderer) {
     r.save(t, out.appendingPathComponent("walk-here.png")); print(String(format: "  %@ at %.0f s: %.1f, %.1f facing %.2f, looking up %.2f", name, q[0], q[5], q[7], q[8], q[9]))
 }
 
+/// Lets the people walk for three minutes, and makes sure that planted feet stay still and on the sand, that legs
+/// do not stretch, and that nothing is in the way.
+func checkPeople(_ r: WalkRenderer, _ world: BeachWorld) -> Bool {
+    let away = V3(-90, 0, 0), all = r.people, w = Walker(world: world, ground: r.ground); var slide: Float = 0, gap: Float = 0, deep: Float = 0, stretch: Float = 0, hit = 0, low: Float = 9, last = all.map(\.planted)
+    for _ in 0..<180 * 60 { for (k, p) in all.enumerated() {
+        p.update(1 / 60, player: away); let now = p.planted
+        for i in 0..<2 { if let a = now[i], let b = last[k][i] { slide = max(slide, length(a - b)) } }
+        let s = p.soles(); for i in 0..<2 where now[i] != nil { gap = max(gap, s[i]) }; deep = max(deep, -s.min()!)
+        for (t, h, f) in [(Bone.thighR, Bone.shinR, Bone.footR), (.thighL, .shinL, .footL)] { func at(_ b: Bone, _ j: Bone) -> V3 { let q = p.bones[b.rawValue] * SIMD4(PersonShape.joint(j), 1); return V3(q.x, q.y, q.z) }; stretch = max(stretch, length(at(t, h) - at(h, h)), length(at(h, f) - at(f, f))) }
+        last[k] = now; if w.blocked(p.pos) { hit += 1 }; low = min(low, r.ground(p.pos))
+    } }
+    let ok = slide < 0.001 && gap < 0.03 && deep < 0.05 && stretch < 0.01 && hit == 0 && low > 0.02 && all[0].turned > 2
+    print(String(format: "  %@ people: planted feet slide %.1f mm, are at most %.0f mm above and %.0f mm in the sand, legs stretch %.1f mm, %d turns, %d moments in the way of something, lowest sand %.2f m", ok ? "ok  " : "FAIL", slide * 1000, gap * 1000, deep * 1000, stretch * 1000, all[0].turned, hit, low)); return ok
+}
+
+/// Takes pictures of the person who stands on the beach, and of a whole step of the one who walks.
+func peoplePortraits(_ r: WalkRenderer) {
+    let only = Set(args.dropFirst(2)), p = r.people[1], away = V3(-60, 0, 0); guard let life = r.life else { return }
+    func shot(_ name: String, _ W: Int, _ H: Int, of q: Person, angle: Float, far: Float, from high: Float, at y: Float, side: Float = 0, fov: Float, move: Bool = false) {
+        if !only.isEmpty && !only.contains(name) { return }
+        let t = r.target(W, H); r.resize(W, H, scale: 1); r.cut()
+        for k in 0..<20 {
+            let g = r.ground(q.pos), F = Person.front(q.yaw + angle), S = Person.side(q.yaw), eye = V3(q.pos.x + F.x * far, g + high, q.pos.y + F.y * far), aim = V3(q.pos.x + S.x * side, g + y, q.pos.y + S.y * side), d = normalize(aim - eye)
+            for a in r.people { if move { a.update(1 / 60, player: away) } else { a.update(1 / 60, player: eye) } }; life.update(1 / 60, player: away)
+            r.draw(Camera(eye: eye, yaw: atan2f(d.x, -d.z), pitch: asinf(d.y), fov: fov), time: 20 + Float(k) / 60, into: t)
+        }
+        r.save(t, out.appendingPathComponent("person-\(name).png"))
+    }
+    for _ in 0..<240 { for a in r.people { a.update(1 / 60, player: away) } }
+    shot("front", 900, 1500, of: p, angle: 0.25, far: 4, from: 1.5, at: 0.95, fov: 31); shot("back", 900, 1500, of: p, angle: 2.75, far: 4, from: 1.5, at: 0.95, fov: 31); shot("side", 900, 1500, of: p, angle: 1.45, far: 4, from: 1.3, at: 0.95, fov: 31)
+    shot("face", 1200, 1200, of: p, angle: 0.30, far: 1.1, from: 1.66, at: 1.68, fov: 21); shot("profile", 1200, 1200, of: p, angle: 1.3, far: 1.1, from: 1.66, at: 1.68, fov: 21)
+    shot("hand", 900, 900, of: p, angle: -0.9, far: 1.1, from: 1.15, at: 0.86, side: 0.25, fov: 24); shot("feet", 1200, 800, of: p, angle: 0.5, far: 1.3, from: 0.9, at: 0.06, fov: 24)
+    let q = r.people[0]; for k in 0..<6 { shot("step\(k)", 600, 1100, of: q, angle: 1.5, far: 4.5, from: 1.2, at: 0.95, fov: 28, move: true) }
+    shot("walk", 1600, 1000, of: q, angle: 0.4, far: 7, from: 1.7, at: 1.0, fov: 30, move: true)
+}
+
 /// Takes a close portrait of one animal of each sort.
 func portraits(_ r: WalkRenderer) {
     let W = 1000, H = 422, t = r.target(W, H); r.resize(W, H, scale: 1); let away = V3(0, 400, 0); guard let life = r.life else { return }

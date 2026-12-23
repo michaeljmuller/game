@@ -71,10 +71,12 @@ func walkMode() {
             for a in zoo.all { if a.sort == .fish && (a.pos.y > 0 || r.ground(V2(a.pos.x, a.pos.z)) > -0.05) { dry += 1 }; if !(a.pos.x + a.pos.y + a.pos.z).isFinite || length(a.pos - a.home) > 400 && a.sort != .fish { lost += 1 } } }
         print(String(format: "  %@ animals: %d for one minute, %.2f%% of fish moments out of the water, %d lost, %d startled, %.2f ms a frame", dry < 8000 && lost == 0 && zoo.startled > 5 ? "ok  " : "FAIL", zoo.all.count, 100 * Float(dry) / Float(3600 * 270), lost, zoo.startled, Date().timeIntervalSince(clock) / 3.6))
         print("  \(checkReasons() ? "ok  " : "FAIL") reasons for slow frames")
+        if !checkPeople(r, world) { print("  FAIL people") }
         let j = Walker(world: world, ground: r.ground), y0 = j.pos.y; j.jump = true; var top: Float = 0; for _ in 0..<120 { j.update(1 / 60); top = max(top, j.pos.y - y0) }
         print(String(format: "  %@ jump: %.2f m high, landed %@", top > 0.5 && top < 1.2 && j.onGround ? "ok  " : "FAIL", top, j.onGround ? "yes" : "no"))
     case "movie": walkMovie(r, world: world, scale: 1, to: out.appendingPathComponent("walk.mp4"))
     case "animals": portraits(r)
+    case "people": peoplePortraits(r)
     case "replay": replayLog(r)
     case "slow": reportSlow(r)
     case "here": redrawLatest(r)
@@ -89,7 +91,7 @@ func walkMode() {
         l.withUnsafeMutableBufferPointer { a in rr.withUnsafeMutableBufferPointer { b in s.fill(a.baseAddress!, b.baseAddress!, n) } }
         let peak = max(l.map(abs).max()!, rr.map(abs).max()!), rms = (l.reduce(0) { $0 + $1 * $1 } / Float(n)).squareRoot()
         print(String(format: "  12 seconds of sound: peak %.2f, average level %.3f, bad values %d", peak, rms, l.filter { !$0.isFinite }.count))
-    case let other?: fail("Unknown: walk \(other). Use shots, bench, check, shimmer, animals, replay, slow, here, twigs, movie or sound, or nothing to play.")
+    case let other?: fail("Unknown: walk \(other). Use shots, bench, check, shimmer, animals, people, replay, slow, here, twigs, movie or sound, or nothing to play.")
     case nil: MainActor.assumeIsolated { runWalkWindow(r, world: world, scale: scale) }
     }
 }

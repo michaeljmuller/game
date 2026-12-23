@@ -22,6 +22,13 @@ in order of priority. The long-term order of work is in design.md.
 - Give the conch shells a pink inside. The first attempt looked wrong.
 - Make the clouds and their shadows move.
 
+## People
+
+- Two copies of one man are on the beach, as a first test. One walks along the water and
+  the other stands near the start. They look at a player who is close.
+- They do not talk, make footstep sounds or leave footprints yet.
+- The clothes do not move on their own in the wind.
+
 ## Creek
 
 - Make the water sharper up close, and make it splash around the stones.

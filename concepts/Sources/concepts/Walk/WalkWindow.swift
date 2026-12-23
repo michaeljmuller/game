@@ -58,8 +58,8 @@ import simd
         func on(_ k: UInt16...) -> Float { k.contains { keys.contains($0) } ? 1 : 0 }
         walker.forward = on(13, 126) - on(1, 125); walker.side = on(2, 124) - on(0, 123)
         if seconds > 0 { walker.autopilot(dt) }
-        walker.update(dt)
-        let cam = walker.camera(dt); r.record?.mark(.move); r.life?.update(dt, player: cam.eye); r.record?.mark(.animals)
+        walker.others = r.people.map(\.pos); walker.update(dt)
+        let cam = walker.camera(dt); r.record?.mark(.move); r.life?.update(dt, player: cam.eye); for p in r.people { p.update(dt, player: cam.eye) }; r.record?.mark(.animals)
         let k = pixelScale(), size = CGSize(width: (bounds.width * k).rounded(), height: (bounds.height * k).rounded())
         if tickNo % 12 == 0 {
             sound.listen(at: V2(cam.eye.x, cam.eye.z), ground: r.ground)

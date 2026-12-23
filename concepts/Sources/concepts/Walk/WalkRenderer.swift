@@ -118,11 +118,12 @@ final class WalkRenderer {
             try rp("obj fading", "objVertex", "objFragment", g, fading: true); try rp("card fading", "cardVertex", "cardFragment", g, fading: true)
             try rp("obj cut", "objVertex", "objFragment", g, cut: true); try rp("obj cut fading", "objVertex", "objFragment", g, fading: true, cut: true); try rp("shadow cut", "shadowVertex", "shadowCut", [], cut: true); try rp("bake cut", "bakeVertex", "bakeFragment", [.rgba8Unorm, .rgba8Unorm], cut: true)
             try rp("beast", "beastVertex", "beastFragment", g); try rp("beast shadow", "beastShadow", nil, [])
+            try rp("person", "personVertex", "personFragment", g); try rp("person shadow", "personShadow", nil, [])
             try rp("sky", "fullVertex", "skyFragment", g); try rp("sea", "seaVertex", "seaFragment", g, depth: false); try rp("shadow", "shadowVertex", nil, [])
             try rp("bake", "bakeVertex", "bakeFragment", [.rgba8Unorm, .rgba8Unorm]); try rp("finish", "fullVertex", "finishFragment", [.rgba16Float], depth: false)
             for n in ["cull", "contact", "applyContact", "shrink", "bakeSky"] { compute[n] = try d.makeComputePipelineState(function: lib.makeFunction(name: n)!) }
         } catch { fail("Shader error: \(error)") }
-        loadGround(); loadObjects(world); loadAnimals(); life = Life(ground: { [unowned self] in self.ground($0) }); bakeSky()
+        startPeople(); loadGround(); loadObjects(world); loadAnimals(); loadPeople(); life = Life(ground: { [unowned self] in self.ground($0) }); bakeSky()
     }
 
     private func texture(_ w: Int, _ h: Int, _ f: MTLPixelFormat, mips: Bool = false, layers: Int = 1, shared: Bool = false, target: Bool = false) -> MTLTexture {
@@ -376,6 +377,40 @@ final class WalkRenderer {
         shadowMap = texture(shadowSize, shadowSize, .depth32Float, layers: 4)
     }
 
+    // MARK: People
+
+    /// One walks up and down the beach. The other stands near the start, to look at.
+    lazy var people: [Person] = {
+        let g: (V2) -> Float = { [unowned self] in self.ground($0) }, home = V2(1.6, -5.5)
+        return [Person(.stroll(from: -9, to: -58, inland: 3.6), at: Person.shoreline(-14, 3.6), yaw: .pi / 2, seed: 5, ground: g), Person(.stand, at: home, yaw: atan2f(home.y, -home.x), seed: 8, ground: g)]
+    }()
+    private struct PersonVertex { var p, n: MTLPackedFloat3; var aux: Float; var bones: SIMD4<UInt8> }
+    private var personMesh: [(start: Int, count: Int, base: Int)] = [], personV: MTLBuffer!, personI: MTLBuffer!, personBufs: [MTLBuffer] = []
+    private static let personStride = (Bone.allCases.count * 2 + 1) * 64
+    private var personShapes = [PersonShape.Shape](repeating: .init(), count: 3); private let personWork = DispatchGroup()
+    /// Makes the shape while the other objects load, because it takes a few seconds.
+    private func startPeople() { for k in 0..<3 { DispatchQueue.global(qos: .userInitiated).async(group: personWork) { [self] in let s = PersonShape.make(rough: [1, 2.2, 4][k]); objc_sync_enter(self); personShapes[k] = s; objc_sync_exit(self) } } }
+    private func loadPeople() {
+        var shapes = [PersonShape.Shape](repeating: .init(), count: 3)
+        personWork.wait(); shapes = personShapes; personShapes = []
+        var v: [PersonVertex] = [], i: [UInt32] = []
+        for s in shapes { personMesh.append((i.count, s.i.count, v.count)); i += s.i; v += s.v.map { PersonVertex(p: MTLPackedFloat3Make($0.p.x, $0.p.y, $0.p.z), n: MTLPackedFloat3Make($0.n.x, $0.n.y, $0.n.z), aux: $0.aux, bones: SIMD4($0.bones.0, $0.bones.1, UInt8($0.weight * 255), UInt8($0.open * 255))) } }
+        personV = dev.makeBuffer(bytes: v, length: v.count * MemoryLayout<PersonVertex>.stride)!; personI = dev.makeBuffer(bytes: i, length: i.count * 4)!; personBufs = (0..<3).map { _ in dev.makeBuffer(length: 16 * Self.personStride)! }
+        if args.first == "walk" { print("  a person of \(shapes.map { $0.i.count / 3000 }) thousand triangles") }
+    }
+    private func placePeople() {
+        let p = personBufs[frameNo % 3].contents()
+        for (k, q) in people.prefix(16).enumerated() { let m = (p + k * Self.personStride).assumingMemoryBound(to: M4.self); for b in q.bones.indices { m[b] = q.bones[b]; m[b + q.bones.count] = prevPlain == nil ? q.bones[b] : q.oldBones[b] }; m[q.bones.count * 2] = M4(SIMD4(q.gaze.x, q.gaze.y, q.blink, 0), .zero, .zero, .zero) }
+    }
+    private func drawPeople(_ e: MTLRenderCommandEncoder, _ eye: V3, shadow: Bool) {
+        e.setVertexBuffer(personV, offset: 0, index: 1)
+        for (k, q) in people.prefix(16).enumerated() {
+            let d = length(V3(q.pos.x, eye.y, q.pos.y) - eye); if d > 350 { continue }
+            let m = personMesh[min(2, (d < 7 ? 0 : d < 22 ? 1 : 2) + (shadow && d > 3 ? 1 : 0))]; e.setVertexBuffer(personBufs[frameNo % 3], offset: k * Self.personStride, index: 2)
+            e.drawIndexedPrimitives(type: .triangle, indexCount: m.count, indexType: .uint32, indexBuffer: personI, indexBufferOffset: m.start * 4, instanceCount: 1, baseVertex: m.base, baseInstance: 0)
+        }
+    }
+
     // MARK: Animals
 
     var life: Life?
@@ -456,7 +491,7 @@ final class WalkRenderer {
         F.shadow = (cascadeM[0], cascadeM[1], cascadeM[2], cascadeM[3])
         var U = look; U.peak = peak
 
-        placeAnimals(cam.eye)
+        placeAnimals(cam.eye); placePeople()
         // Your eyes adjust to the shade.
         let shade = shadeAt(V2(cam.eye.x, cam.eye.z)); adapt = prevPlain == nil ? shade : adapt + (shade - adapt) * 0.02; if !steadyEye { U.exposure *= 1 + 1.35 * adapt }
         let cb = queue.makeCommandBuffer()!, args = argBufs[frameNo % 3], S = slots.count, FS = MemoryLayout<FrameData>.stride, US = MemoryLayout<Uniforms>.stride
@@ -481,6 +516,7 @@ final class WalkRenderer {
             e.setFragmentTexture(twigs, index: 7)
             for cut in [false, true] { e.setRenderPipelineState(render[cut ? "shadow cut" : "shadow"]!); for (s, q) in slots.enumerated() where !q.card && q.cut == cut { e.drawIndexedPrimitives(type: .triangle, indexType: .uint32, indexBuffer: ib, indexBufferOffset: 0, indirectBuffer: args, indirectBufferOffset: ((c + 1) * S + s) * 20) } }
             if c == 0 { e.setRenderPipelineState(render["beast shadow"]!); drawAnimals(e) }
+            if c < 2 { e.setRenderPipelineState(render["person shadow"]!); drawPeople(e, cam.eye, shadow: true) }
             e.endEncoding()
         }
 
@@ -499,6 +535,7 @@ final class WalkRenderer {
             for (s, q) in slots.enumerated() where q.card == card && (card || q.cut == cut) { e.drawIndexedPrimitives(type: .triangle, indexType: .uint32, indexBuffer: ib, indexBufferOffset: 0, indirectBuffer: args, indirectBufferOffset: ((fading ? 5 * S : 0) + s) * 20) }
         }
         e.setRenderPipelineState(render["beast"]!); drawAnimals(e)
+        e.setRenderPipelineState(render["person"]!); drawPeople(e, cam.eye, shadow: false)
         e.setRenderPipelineState(render["ground"]!); e.setFragmentTexture(course, index: 9); e.setFragmentTexture(contact, index: 10); e.setVertexBuffer(grid, offset: 0, index: 1); e.setVertexTexture(nearH, index: 0); e.setVertexTexture(farH, index: 1); e.setFragmentTexture(nearN, index: 2); e.setFragmentTexture(farN, index: 3)
         if !off.contains("ground") { e.drawIndexedPrimitives(type: .triangle, indexCount: gridCount, indexType: .uint32, indexBuffer: gridIdx, indexBufferOffset: 0, instanceCount: 1, baseVertex: 0, baseInstance: 0)
         e.drawIndexedPrimitives(type: .triangle, indexCount: ringCount, indexType: .uint32, indexBuffer: ringIdx, indexBufferOffset: 0, instanceCount: 9, baseVertex: 0, baseInstance: 1) }

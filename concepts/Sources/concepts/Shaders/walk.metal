@@ -675,3 +675,119 @@ fragment Pixel beastFragment(BeastOut in [[stage_in]], constant Frame &F [[buffe
     if (max(abs(p.x - F.eye.x), abs(p.z - F.eye.z)) > F.cascade.w * 0.9) sh = 1;
     Pixel o; o.color = float4(haze(light(s, p, n, v, sh, 1 - 0.80 * shut, U, sky), p, F, sky), 1); o.motion = motionOf(in.cur, in.old, F); return o;
 }
+
+// ---------- people ----------
+struct PersonVtx { packed_float3 p, n; float aux; uchar4 bones; };
+struct PersonOut { float4 pos [[position]]; float3 wp, n, lp; float4 cur, old; float aux, open; float3 look [[flat]]; };
+constant int BONES = 17;
+vertex PersonOut personVertex(uint vid [[vertex_id]], constant Frame &F [[buffer(0)]], device const PersonVtx *V [[buffer(1)]], device const float4x4 *B [[buffer(2)]]) {
+    PersonVtx v = V[vid]; float w = v.bones.z / 255.0; float4 p = float4(float3(v.p), 1); PersonOut o;
+    float4x4 a = B[v.bones.x], b = B[v.bones.y];
+    o.wp = (a * p).xyz * w + (b * p).xyz * (1 - w); o.n = (a * float4(float3(v.n), 0)).xyz * w + (b * float4(float3(v.n), 0)).xyz * (1 - w);
+    float3 q = (B[v.bones.x + BONES] * p).xyz * w + (B[v.bones.y + BONES] * p).xyz * (1 - w);
+    o.pos = F.viewProj * float4(o.wp, 1); o.cur = F.plainViewProj * float4(o.wp, 1); o.old = F.prevViewProj * float4(q, 1); o.lp = float3(v.p); o.aux = v.aux; o.open = v.bones.w / 255.0; o.look = B[BONES * 2][0].xyz; return o;
+}
+vertex ShadowOut personShadow(uint vid [[vertex_id]], constant float4x4 &M [[buffer(0)]], device const PersonVtx *V [[buffer(1)]], device const float4x4 *B [[buffer(2)]]) {
+    PersonVtx v = V[vid]; float w = v.bones.z / 255.0; float4 p = float4(float3(v.p), 1);
+    return { M * float4((B[v.bones.x] * p).xyz * w + (B[v.bones.y] * p).xyz * (1 - w), 1), 0, -1 };
+}
+static float near(float3 p, float3 c, float3 r) { return smoothstep(1.0, 0.35, length((p - c) / r)); }
+fragment Pixel personFragment(PersonOut in [[stage_in]], constant Frame &F [[buffer(0)]], constant Uniforms &U [[buffer(1)]],
+                              texture2d<float> sky [[texture(4)]], depth2d_array<float> S [[texture(5)]], texture2d<float> canopy [[texture(6)]]) {
+    float3 p = in.wp, v = normalize(p - F.eye.xyz), n = normalize(in.n), l = in.lp; if (dot(n, v) > 0) n = -n;
+    int k = int(in.aux); float dist = length(p - F.eye.xyz), fine = smoothstep(6.0, 1.5, dist), side = l.z < 0 ? -1.0 : 1.0;
+    float3 h = l - float3(0.016, 1.686, 0), m = float3(h.xy, abs(h.z)); float hollow = in.open, blood = 0;
+    float yarn = smoothstep(0.0006, 0.0002, length(fwidth(l)));            // threads fade before they get smaller than a pixel
+    Surf s; s.n = n; s.emit = 0; s.translucent = 0; s.mat = 0; s.snowy = false; s.gloss = 0.3; s.rough = 0.5; s.albedo = 0.5;
+    switch (k) {
+    case 0: {
+        // Skin is never one color: blood under it, sun on it, freckles and pores.
+        float px = length(fwidth(l)), pore = smoothstep(0.0007, 0.0002, px), patchy = fbm(l * 26 + 3, 3), red = fbm(l * 60 + 11, 3), spots = 0;
+        float3 cell = floor(l * 170); for (int j = 0; j < 8; j++) { float3 q = cell + float3(j & 1, j >> 1 & 1, j >> 2 & 1); float3 at = 0.5 + 0.5 * float3(vnoise(q * 7.31 + 0.5), vnoise(q * 5.77 + 9.5), vnoise(q * 6.13 + 4.5)); spots = max(spots, smoothstep(0.17, 0.05, length(l * 170 - q - at + 0.5)) * smoothstep(0.15, 0.6, vnoise(q * 3.7 + 1.3))); }
+       
+        float3 c = float3(0.76, 0.515, 0.400) * (1 + 0.16 * patchy); c *= mix(float3(1), float3(1.10, 0.90, 0.86), saturate(0.5 + 1.3 * red));
+        c = mix(c, float3(0.36, 0.17, 0.095), 0.30 * spots * smoothstep(0.0016, 0.0005, px));
+        c *= 1 - 0.13 * pore * smoothstep(0.10, 0.55, vnoise(l * 1100));
+        blood = 1; s.gloss = 0.42 * (0.75 + 0.6 * patchy); s.rough = 0.52 + 0.12 * red;
+        if (l.y > 1.50) {
+            c = mix(c, float3(0.58, 0.235, 0.165), 0.20 * near(m, float3(0.062, -0.030, 0.040), float3(0.030, 0.024, 0.026)) + 0.45 * near(m, float3(0.105, -0.034, 0), float3(0.016, 0.018, 0.018)) + 0.45 * near(m, float3(-0.012, -0.012, 0.078), float3(0.030, 0.040, 0.014)));
+            float along = saturate(1 - m.z / 0.0235), top = -0.0672 + 0.0078 * smoothstep(0.0, 0.62, along) - 0.0014 * smoothstep(0.0035, 0.0, m.z), low = -0.0672 - 0.0092 * sqrt(along), lip = smoothstep(0.0007, -0.0007, m.y - top) * smoothstep(-0.0009, 0.0007, m.y - low) * step(0.066, m.x) * smoothstep(0.0, 0.05, along);
+            c = mix(c, float3(0.50, 0.195, 0.160), lip * 0.72); s.rough = mix(s.rough, 0.30, lip);
+            hollow *= 1 - 0.65 * smoothstep(0.0016, 0.0002, abs(m.y + 0.0670)) * smoothstep(0.0232, 0.020, m.z) * step(0.066, m.x);
+            // Eyebrows, drawn as short hairs
+            float bx = (m.z - 0.012) / 0.036, by = m.y - (0.0205 + 0.0055 * sin(bx * 2.3) - 0.004 * bx), brow = smoothstep(0.0, 0.10, bx) * smoothstep(1.02, 0.75, bx) * smoothstep(0.0054, 0.0028, abs(by) * (1 + 0.8 * bx)) * step(0.03, m.x);
+            c = mix(c, float3(0.070, 0.040, 0.022), brow * mix(0.80, saturate(0.82 + 0.28 * vnoise(float3(m.z * 700 + by * 900, by * 260, 3))), fine));
+            // Lashes and the shade in the corners of the eyes
+            float2 e = float2((m.z - 0.0312) / 0.0146, m.y + 0.0006); e.y -= 0.0010 * e.x; float edge = e.y - 0.0046 * max(0.0, 1 - e.x * e.x);
+            float around = smoothstep(1.25, 0.95, abs(e.x)) * step(0.052, m.x);
+            c = mix(c, float3(0.030, 0.018, 0.014), around * smoothstep(0.0016, 0.0003, abs(edge)) * 0.85); c *= 1 - 0.22 * near(m, float3(0.068, 0.000, 0.031), float3(0.02, 0.015, 0.022));
+            c = mix(c, c * float3(0.86, 0.84, 0.86), 0.95 * smoothstep(-0.045, -0.075, m.y) * step(0.0, m.x) * smoothstep(-0.13, -0.10, m.y) * (0.8 + 0.4 * vnoise(l * 900) * fine));       // where a beard would grow
+            hollow *= 1 - 0.5 * near(m, float3(0.0975, -0.0455, 0.0063), float3(0.007, 0.005, 0.0045));
+            hollow *= 1 - 0.40 * near(m, float3(0.030, -0.125, 0.0), float3(0.070, 0.028, 0.060));
+        } else if (l.y < 0.20) {
+            float2 t[5] = { float2(0.186, -0.032), float2(0.184, -0.008), float2(0.175, 0.0105), float2(0.164, 0.0275), float2(0.149, 0.0425) };
+            for (int i = 0; i < 5; i++) { float2 q = float2(l.x - t[i].x + 0.004, abs(l.z) - 0.100 - t[i].y); float nail = smoothstep(1.0, 0.85, length(q / float2(0.0070, i == 0 ? 0.0085 : 0.0050))) * step(0.4, in.n.y) * step(0.010, l.y); c = mix(c, float3(0.68, 0.43, 0.34), nail * 0.8); s.rough = mix(s.rough, 0.22, nail); }
+            c = mix(c, float3(0.70, 0.62, 0.50), 0.35 * smoothstep(0.030, 0.0, l.y) * (0.6 + 0.6 * vnoise(l * 90)));                                          // a little sand
+        } else if (l.y < 0.92 && l.y > 0.66 && abs(l.z) > 0.15) {
+            c = mix(c, float3(0.58, 0.26, 0.19), 0.25 * smoothstep(0.80, 0.74, l.y));
+        } else if (l.y < 0.60) { c = mix(c, c * float3(0.70, 0.66, 0.62), fine * 0.45 * smoothstep(0.55, 0.85, vnoise(float3(l.x * 260 + l.y * 30, l.y * 34, l.z * 260)) * 0.5 + 0.5)); }   // hair on the legs
+        s.albedo = c; s.n = bump(l, n, 820, 0.10 * pore, 2); break; }
+    case 1: {
+        float weave = sin(l.y * 2600) * sin((l.x + l.z * side) * 2600), slub = vnoise(float3(l.x * 60, l.y * 900, l.z * 60));
+        s.albedo = float3(0.30, 0.47, 0.62) * (0.96 + 0.05 * vnoise(l * 12) + 0.05 * yarn * weave + 0.06 * fine * slub); s.gloss = 0.15; s.rough = 0.75; s.translucent = 0;
+        float front = step(0.02, l.x), seam = 0;
+        if (l.y < 1.445) { seam = max(seam, smoothstep(0.0011, 0.0004, abs(abs(l.z) - 0.0165)) * front); hollow *= 1 - 0.45 * smoothstep(0.0022, 0.0004, abs(l.z - 0.0190)) * front; }
+        float2 q = float2(l.z + 0.092, l.y - 1.315); float2 a = abs(q) - float2(0.052, 0.060); float pocket = max(a.x, a.y + 0.35 * max(0.0, abs(q.x) - 0.02) * step(q.y, 0.0));
+        seam = max(seam, front * step(0.06, l.x) * smoothstep(0.0013, 0.0004, abs(pocket))); hollow *= 1 - 0.30 * front * step(0.06, l.x) * smoothstep(0.0025, 0.0, abs(pocket - 0.0012)) * step(-0.05, q.y);
+        float t = dot(float3(l.x, l.y, abs(l.z)) - float3(-0.008, 1.450, 0.178), normalize(float3(-0.014, -0.300, 0.054)));
+        if (abs(l.z) > 0.16) { seam = max(seam, smoothstep(0.0012, 0.0004, abs(t - 0.203))); hollow *= 1 - 0.35 * smoothstep(0.003, 0.0, abs(abs(l.z) - 0.182 - 0.02 * (l.y - 1.4))) * step(1.36, l.y); }
+        seam = max(seam, smoothstep(0.0012, 0.0004, abs(l.y - 0.884))); s.albedo *= 1 - 0.28 * seam; break; }
+    case 2: {
+        float twill = sin((l.y + abs(l.z) * 0.8 + l.x * 0.8) * 2200);
+        s.albedo = float3(0.42, 0.34, 0.215) * (0.94 + 0.08 * vnoise(l * 14) + yarn * 0.07 * twill); s.gloss = 0.12; s.rough = 0.8;
+        float seam = smoothstep(0.0013, 0.0005, abs(l.y - 0.556)); float3 q = float3(l.x + 0.004, l.y - 0.690, abs(l.z));
+        if (q.z > 0.17) { float2 a = abs(q.xy) - float2(0.064, 0.072); seam = max(seam, smoothstep(0.0013, 0.0004, abs(max(a.x, a.y)))); seam = max(seam, smoothstep(0.0012, 0.0004, abs(q.x)) * step(q.y, 0.04) * step(-0.07, q.y)); hollow *= 1 - 0.5 * smoothstep(0.004, 0.0, abs(q.y - 0.0425)) * step(abs(q.x), 0.074); s.albedo = mix(s.albedo, float3(0.16, 0.12, 0.07), smoothstep(0.0075, 0.0065, length(q.xy - float2(0, 0.057)))); }
+        // The seam between the legs, and the stitched flap in front
+        if (l.y > 0.76 && l.x > 0) { seam = max(seam, smoothstep(0.0013, 0.0004, abs(l.z))); hollow *= 1 - 0.35 * smoothstep(0.0040, 0.0, abs(l.z)); float j = l.y > 0.86 ? abs(l.z - 0.030) : abs(length(float2(l.z, (l.y - 0.86) * 0.8)) - 0.030) + step(l.z, 0.0); seam = max(seam, smoothstep(0.0013, 0.0004, j)); }
+        s.albedo *= 1 - 0.25 * seam; break; }
+    case 3: s.albedo = float3(0.145, 0.070, 0.032) * (0.85 + 0.3 * vnoise(l * 60)); s.gloss = 0.7; s.rough = 0.38; if (l.y > 0.05 && abs(l.z) > 0.137 && abs(l.x - 0.036) < 0.0105) { s.albedo = float3(0.45, 0.40, 0.30); s.gloss = 3; s.rough = 0.25; } break;
+    case 4: s.albedo = l.y > -0.003 ? float3(0.20, 0.115, 0.060) * (0.9 + 0.2 * vnoise(l * 80)) : float3(0.055, 0.045, 0.038); s.gloss = 0.3; s.rough = 0.6; break;
+    case 5: {
+        float3 q = h - float3(-0.014, 0.052, 0); float a = atan2(q.z, q.x), r = length(q.xz), run = q.y + 0.10 * q.x < 0.012 ? r * 520 : q.y * 520;
+        float braid = 0.70 * abs(sin(run * 0.5)) + 0.30 * abs(sin(a * 190 + run));
+        s.albedo = float3(0.70, 0.55, 0.32) * mix(0.92, 0.70 + 0.42 * braid, smoothstep(0.0030, 0.0008, length(fwidth(l)))) * (0.97 + 0.06 * vnoise(q * 30)); s.gloss = 0.35; s.rough = 0.55; s.translucent = 0.12; s.mat = 26;
+        // Wear: bleached and dirty patches, sweat above the band, a salt line, loose straws and a tear in the brim
+        float patchy = fbm(q * 22 + 4, 4), dirt = saturate(0.5 + 1.5 * fbm(q * 34 + 21, 4)), high = q.y + 0.10 * q.x, wet = 0.062 + 0.012 * vnoise(float3(a * 2.2, 1, 7)) + 0.004 * vnoise(float3(a * 9, 4, 7));
+        s.albedo *= 1 + 0.26 * patchy; s.albedo = mix(s.albedo, float3(0.25, 0.165, 0.085), 0.50 * dirt * dirt); s.albedo = mix(s.albedo, float3(dot(s.albedo, float3(0.33))) * float3(1.12, 1.02, 0.86), 0.25);
+        if (high > 0.012) { s.albedo *= mix(1.0, 0.66, smoothstep(wet, wet - 0.010, high)); s.albedo = mix(s.albedo, float3(0.80, 0.77, 0.70), 0.55 * smoothstep(0.0022, 0.0004, abs(high - wet)) * saturate(0.6 + vnoise(q * 160))); }
+        float rim = length(float2(q.x / 0.1935, q.z / 0.174)), straw = vnoise(float3(a * 46, r * 30, 2)), broke = vnoise(float3(a * 150, r * 60, 8));
+        s.albedo *= 1 - 0.35 * smoothstep(0.42, 0.6, broke) * smoothstep(0.004, 0.001, length(fwidth(l)));
+        if (high < 0.012) {
+            s.albedo *= 1 - 0.30 * smoothstep(0.84, 0.99, rim);
+            float tear = abs(a - 0.62 - 0.05 * vnoise(float3(r * 90, 3, 1))) - 0.10 * saturate((rim - 0.74) / 0.26) * (0.8 + 0.5 * straw);
+            if (rim > 0.74 && tear < 0) discard_fragment();
+            if (rim > 0.955 + 0.10 * straw + 0.03 * broke) discard_fragment();
+            s.albedo *= 1 - 0.35 * smoothstep(0.03, 0.0, tear) * step(0.70, rim);
+        }
+        break; }
+    case 6: { float worn = saturate(0.5 + 1.4 * fbm(l * 45, 4)), salt = smoothstep(0.25, 0.6, fbm(l * float3(30, 90, 30) + 6, 4)); s.albedo = mix(float3(0.050, 0.060, 0.085), float3(0.150, 0.155, 0.165), worn * 0.75); s.albedo = mix(s.albedo, float3(0.42, 0.40, 0.36), salt * 0.45) * (0.9 + 0.15 * yarn * sin(l.y * 3000)); s.gloss = 0.15; s.rough = 0.7; break; }
+    case 7: { float a = vnoise(float3(l.x * 90, l.y * 60, l.z * 420)), b = vnoise(float3(l.x * 200, l.y * 90, l.z * 1100)); s.albedo = float3(0.105, 0.058, 0.030) * (0.8 + 0.5 * a + 0.3 * b * fine); s.gloss = 0.25; s.rough = 0.45; s.n = normalize(n + 0.30 * fine * float3(0, a, b)); break; }
+    case 8: {
+        float s0 = fract(in.aux) > 0.5 ? 1.0 : -1.0; float3 e = normalize(l - float3(0.016 + 0.0655, 1.686, 0.0312 * s0)), g = normalize(float3(1, in.look.y, -in.look.x + 0.02 * -s0)); float a = length(cross(e, g)) * (dot(e, g) > 0 ? 1.0 : 9.0);
+        float ang = atan2(dot(e, float3(0, 1, 0)) - g.y, e.z - g.z); float3 iris = mix(float3(0.17, 0.095, 0.040), float3(0.055, 0.030, 0.014), smoothstep(0.36, 0.48, a)) * (0.8 + 0.5 * vnoise(float3(ang * 9, a * 6, 2)));
+        s.albedo = mix(mix(float3(0.006), iris, smoothstep(0.17, 0.20, a)), float3(0.66, 0.60, 0.56), smoothstep(0.455, 0.505, a)); s.gloss = 1.3; s.rough = 0.05;
+        float up = (l.y - 1.686 + 0.0006) / 0.0046; hollow *= mix(0.50, 1.0, smoothstep(0.85, 0.0, up)) * smoothstep(1.15, 0.6, abs(abs(l.z) - 0.0312) / 0.0146);
+        if (up > 1 - 2.2 * in.look.z) { s.albedo = float3(0.50, 0.27, 0.19); s.gloss = 0.4; s.rough = 0.4; }
+        break; }
+    default: s.albedo = float3(0.72, 0.70, 0.64); s.gloss = 1.2; s.rough = 0.2;
+    }
+    float shut = underTrees(p, 0, F, canopy), sh = shadowAt(p, n * 0.012, F, S, in.pos.xy); if (max(abs(p.x - F.eye.x), abs(p.z - F.eye.z)) > F.cascade.w * 0.9) sh = 1;
+    // Cloth and skin near each other shade each other a little: under the hat, the arms and the hem.
+    float3 c = light(s, p, n, v, sh, 1 - 0.80 * shut, U, sky) * mix(pow(hollow, 0.85), 1.0, 0.30 * sh * saturate(dot(n, U.keyDir.xyz)));
+    // Bright sand lights a person from below.
+    c += s.albedo * U.keyColor.rgb * float3(0.13, 0.115, 0.09) * saturate(0.5 - 0.5 * n.y) * hollow * hollow * (1 - shut) * (l.y > 1.46 && k == 0 ? 0.45 : 1.0);      // his own chest hides most of the sand from his chin
+    // Light that does get into a crease of skin comes out redder.
+    if (blood > 0) c *= mix(float3(1.12, 0.97, 0.92), float3(1), smoothstep(0.25, 0.95, hollow));
+    if (blood > 0) { float nl = dot(n, U.keyDir.xyz); c += s.albedo * U.keyColor.rgb * float3(0.30, 0.075, 0.035) * (saturate((nl + 0.35) / 1.35) - saturate(nl)) * mix(0.35, 1.0, sh) * hollow; }
+    Pixel o; o.color = float4(haze(c, p, F, sky), 1); o.motion = motionOf(in.cur, in.old, F); return o;
+}

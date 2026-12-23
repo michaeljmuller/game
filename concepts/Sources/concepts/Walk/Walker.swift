@@ -5,6 +5,8 @@ import simd
 final class Walker {
     var pos: V3, vel = V3.zero, yaw: Float = -0.06, pitch: Float = 0.05
     var forward: Float = 0, side: Float = 0, run = false, jump = false
+    /// People stand in the way like trees do.
+    var others: [V2] = []
     private(set) var onGround = true, wet = false, stride: Float = 0, steps = 0
     private let ground: (V2) -> Float, inStream: (V2) -> Bool
     private var trunks: [SIMD2<Int32>: [V3]] = [:], solid = Set<SIMD2<Int32>>()
@@ -35,6 +37,7 @@ final class Walker {
     func blocked(_ p: V2) -> Bool {
         let k = Self.key(p, 8)
         for y in -1...1 { for x in -1...1 { for t in trunks[k &+ SIMD2(Int32(x), Int32(y))] ?? [] where length(V2(t.x, t.y) - p) < t.z + Self.body { return true } } }
+        for o in others where length(o - p) < 0.28 + Self.body { return true }
         for i in 0..<8 { let a = Float(i) * .pi / 4; if solid.contains(Self.key(p + V2(cosf(a), sinf(a)) * Self.body, Self.fine)) { return true } }
         return false
     }

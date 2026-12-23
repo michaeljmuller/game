@@ -1,0 +1,128 @@
+import Foundation
+import simd
+
+/// A person on the beach: where they go, and how every bone moves. No Apple-only code; the renderer draws the bones.
+final class Person {
+    enum Job { case stroll(from: Float, to: Float, inland: Float), stand }
+    let job: Job
+    private(set) var pos: V2, yaw: Float, speed: Float = 0, bones: [M4], oldBones: [M4]
+    /// Where the eyes look, as an angle to the side and up, and how closed the eyelids are.
+    private(set) var gaze = V2.zero, blink: Float = 0
+    private(set) var turned = 0
+    private struct Foot { var at: V2, from: V2, yaw: Float, fromYaw: Float, swinging = false }
+    private var feet: [Foot], cycle: Float = 0.3, clock: Float, nextBlink: Float = 2, headTurn = V2.zero, height: Float, ahead = true, r: RNG
+    private let ground: (V2) -> Float
+    private static let stride: Float = 1.28, stance: Float = 0.61, pace: Float = 1.22
+
+    init(_ job: Job, at p: V2, yaw: Float, seed: Int, ground: @escaping (V2) -> Float) {
+        self.job = job; pos = p; self.yaw = yaw; self.ground = ground; r = RNG(seed); clock = r.next() * 50; height = ground(p)
+        bones = [M4](repeating: matrix_identity_float4x4, count: Bone.allCases.count); oldBones = bones
+        feet = [Float(1), -1].map { s -> Foot in let q = p + Self.side(yaw) * (s * 0.117) + Self.front(yaw) * (s > 0 ? 0 : 0.065), a = yaw - s * 0.21; return Foot(at: q, from: q, yaw: a, fromYaw: a) }
+        pose(player: V3(p.x + 50, 0, p.y)); oldBones = bones
+    }
+    static func front(_ yaw: Float) -> V2 { V2(cosf(yaw), -sinf(yaw)) }
+    static func side(_ yaw: Float) -> V2 { V2(sinf(yaw), cosf(yaw)) }
+    static func shoreline(_ z: Float, _ inland: Float) -> V2 { V2(inland - Beach.inland(V2(0, z)), z) }
+    /// Heights of the soles above the sand, and how far each planted foot is from its place. For the scripted check.
+    func soles() -> [Float] { [Bone.footR, .footL].map { b in let s: Float = b == .footR ? 1 : -1, q = bones[b.rawValue] * SIMD4(-0.05, -PersonShape.sole, 0.1 * s, 1), t = bones[b.rawValue] * SIMD4(0.12, -PersonShape.sole, 0.1 * s, 1); return min(q.y - ground(V2(q.x, q.z)), t.y - ground(V2(t.x, t.z))) } }
+    var planted: [V2?] { feet.map { $0.swinging ? nil : $0.at } }
+
+    func update(_ dt: Float, player: V3) {
+        clock += dt; oldBones = bones
+        let you = V2(player.x, player.z) - pos, near = length(you)
+        var want: Float = 0
+        if case let .stroll(a, b, inland) = job {
+            // Walks along the water, turns around at each end, and stops for someone in the way.
+            let goal = ahead ? b : a; if abs(pos.y - goal) < 1.5 { ahead.toggle(); turned += 1 }
+            let to = Self.shoreline(pos.y + ((ahead ? b : a) > pos.y ? 2.5 : -2.5), inland) - pos; var turn = atan2f(-to.y, to.x) - yaw; turn -= (turn / (2 * .pi)).rounded() * 2 * .pi
+            let blocked = near < 1.7 && dot(you, Self.front(yaw)) > 0.2 * near
+            want = blocked ? 0 : Self.pace * (1 - 0.45 * min(1, abs(turn) / 1.2))
+            if speed > 0.2 { yaw += max(-1.1, min(1.1, turn * 1.8)) * dt * min(1, speed) }
+        }
+        speed += (want - speed) * min(1, dt * 2.6); if want == 0 && speed < 0.03 { speed = 0 }
+        pos += Self.front(yaw) * speed * dt
+        step(dt); pose(player: player)
+    }
+    /// Moves the feet. A planted foot does not move at all; the other one swings to its next place.
+    private func step(_ dt: Float) {
+        let going = speed / Self.pace, stand = speed == 0
+        func home(_ i: Int) -> V2 { let rest = 1 - min(1, going); return pos + Self.side(yaw) * ((i == 0 ? 1 : -1) * (0.095 + 0.022 * rest)) + Self.front(yaw) * (i == 0 ? 0 : 0.065 * rest) }
+        if stand && feet.indices.allSatisfy({ !feet[$0].swinging && length(feet[$0].at - home($0)) < 0.09 }) { return }
+        cycle += dt * max(speed / Self.stride, stand ? 0.75 : 0.55); cycle -= floorf(cycle)
+        for i in 0..<2 {
+            let t = phase(i), swing = t > Self.stance
+            if swing && !feet[i].swinging { feet[i].from = feet[i].at; feet[i].fromYaw = feet[i].yaw; feet[i].swinging = true }
+            if feet[i].swinging {
+                let left = (swing ? 1 - t : 0) * Self.stride / Self.pace, reach = 0.325 * going, narrow: Float = i == 0 ? -0.025 : 0.025
+                feet[i].at = home(i) + Self.side(yaw) * (narrow * going) + Self.front(yaw) * (speed * left + reach); feet[i].yaw = yaw + (i == 0 ? -1 : 1) * (0.11 + 0.10 * (1 - min(1, going)))
+                if !swing { feet[i].swinging = false }
+            }
+        }
+    }
+    private func phase(_ i: Int) -> Float { let t = cycle + (i == 0 ? 0 : 0.5); return t - floorf(t) }
+
+    private static func about(_ axis: V3, _ a: Float) -> simd_float3x3 { simd_float3x3(simd_quatf(angle: a, axis: axis)) }
+    private static func frame(_ down: V3, _ right: V3) -> simd_float3x3 { let y = -normalize(down), x = normalize(cross(y, right)); return simd_float3x3(x, y, cross(x, y)) }
+    private static func place(_ R: simd_float3x3, _ to: V3, _ from: V3) -> M4 { let t = to - R * from; return M4(SIMD4(R.columns.0, 0), SIMD4(R.columns.1, 0), SIMD4(R.columns.2, 0), SIMD4(t, 1)) }
+
+    /// Where the ankle of one foot is now, and how the foot and its toes are turned.
+    private func ankle(_ i: Int, _ go: Float) -> (at: V3, R: simd_float3x3, toes: simd_float3x3, turn: Float) {
+        typealias S = PersonShape; let s: Float = i == 0 ? 1 : -1, m = V3(1, 1, s), f = feet[i], t = phase(i), Y = V3(0, 1, 0), Z = V3(0, 0, 1)
+        var at = f.at, turn = f.yaw, lift: Float = 0, pitch: Float = 0
+        if f.swinging {
+            let u = max(0, min(1, (t - Self.stance) / (1 - Self.stance))), e = u * u * (3 - 2 * u)
+            at = f.from + (f.at - f.from) * e; turn = f.fromYaw + (f.yaw - f.fromYaw) * e; lift = (0.030 + 0.045 * go) * sinf(.pi * u) * (1 - 0.35 * u); pitch = mix(-0.95, 0.24, smooth(0, 0.72, u)) * go
+        } else { pitch = (0.24 * smooth(0.075, 0, t) - 0.95 * powf(smooth(0.33, Self.stance, t), 1.5)) * go }
+        let e: Float = 0.09, F = Self.front(turn), slope = atan2f(ground(at + F * e) - ground(at - F * e), 2 * e) * (f.swinging ? 0.5 : 1)
+        // The foot rolls over the heel, then over the ball
+        let R = Self.about(Y, turn) * Self.about(Z, slope + pitch), flat = Self.about(Y, turn) * Self.about(Z, slope), pivot = pitch > 0 ? V3(-0.055, -S.sole, S.ankle.z * s) : V3(S.ball.x, -S.sole, S.ankle.z * s)
+        let hold = V3(at.x, ground(at) + lift, at.y) + flat * (pivot - V3(0, -S.sole, S.ankle.z * s))
+        return (hold + R * (S.ankle * m - pivot), R, pitch < 0 && !f.swinging ? flat : R * Self.about(Z, pitch < 0 ? -pitch * 0.35 : 0), turn)
+    }
+    private func pose(player: V3) {
+        typealias S = PersonShape; let X = V3(1, 0, 0), Y = V3(0, 1, 0), Z = V3(0, 0, 1), go = min(1, speed / Self.pace), w = 2 * Float.pi * cycle, still = 1 - go
+        let body = Self.about(Y, yaw), breath = sinf(clock * 1.55), lean = tanhf(4 * sinf(clock * 0.21 + 1)) * still          // rests on one leg, then on the other
+        // The soles rest on the sand under each foot, and the hips follow the lower one.
+        let floor = feet.map { ground($0.at) }, base = min(floor[0], floor[1]) * 0.6 + (floor[0] + floor[1]) * 0.2; height += (base - height) * 0.12
+        let sway = V3(0, 0, (0.018 * cosf(w - 0.6) * go) + 0.030 * lean)
+        var hipsAt = V3(pos.x, height + S.sole + 0.96 + 0.010 * still - 0.012 * go - 0.014 * cosf(2 * w - 0.5) * go, pos.y) + body * (sway + V3(0.012 * go + 0.028 * still, 0, 0))
+        let hipsR = body * Self.about(Y, 0.085 * cosf(w) * go) * Self.about(X, (0.045 * sinf(w + 0.5)) * go + -0.050 * lean) * Self.about(Z, -0.04 * go)
+        func set(_ b: Bone, _ R: simd_float3x3, _ at: V3) { bones[b.rawValue] = Self.place(R, at, S.joint(b)) }
+        func on(_ b: Bone, _ p: V3) -> V3 { let q = bones[b.rawValue] * SIMD4(p, 1); return V3(q.x, q.y, q.z) }
+        // Where the feet are decides how high the hips can be, so the leg that carries the weight is almost straight
+        let steps = [ankle(0, go), ankle(1, go)], long = length(S.knee - S.hip) + length(S.ankle - S.knee)
+        for (i, s) in [Float(1), -1].enumerated() {
+            let o = hipsR * (S.hip * V3(1, 1, s) - S.joint(.hips)), q = steps[i].at - hipsAt - o, far = V2(q.x, q.z), room = (long * 0.9975) * (long * 0.9975) - dot(far, far)
+            if room > 0 { hipsAt.y = min(hipsAt.y, steps[i].at.y - o.y + room.squareRoot()) }
+        }
+        set(.hips, hipsR, hipsAt)
+        let chestR = body * Self.about(Y, -0.075 * cosf(w) * go) * Self.about(X, -0.030 * sinf(w + 0.5) * go + 0.040 * lean) * Self.about(Z, -0.035 * go - 0.060 * still + 0.006 * breath)
+        set(.chest, chestR, on(.hips, S.waist))
+        // Looks at someone who is close, and glances around otherwise
+        let me = on(.chest, S.neck) + V3(0, 0.15, 0), to = body.transpose * (player - me), d = length(to), side = atan2f(-to.z, to.x)
+        let see = d < 7 && abs(side) < 1.75, idle = V2(0.38 * sinf(clock * 0.23) * smooth(0.2, 0.8, abs(sinf(clock * 0.11))), 0.05 * sinf(clock * 0.31) - 0.03), aim = see ? V2(side, atan2f(to.y, length(V2(to.x, to.z)))) : idle * (0.4 + 0.6 * still)
+        let head = V2(max(-1.05, min(1.05, aim.x * 0.85)), max(-0.35, min(0.35, aim.y * 0.8))); headTurn += (head - headTurn) * 0.055
+        gaze = simd_clamp(aim - headTurn, V2(-0.45, -0.25), V2(0.45, 0.25))
+        nextBlink -= 1.0 / 60; if nextBlink < 0 { nextBlink = r.range(1.8, 5.5) }; blink = smooth(0.16, 0.10, nextBlink) * smooth(0, 0.05, nextBlink)
+        set(.head, body * Self.about(Y, headTurn.x) * Self.about(Z, headTurn.y + 0.012 * cosf(2 * w) * go), on(.chest, S.neck))
+        // Arms swing against the legs
+        for (i, s) in [Float(1), -1].enumerated() {
+            let m = V3(1, 1, s), swing = -cosf(w + (i == 0 ? 0 : .pi)) * go, set3: [Bone] = i == 0 ? [.armR, .foreR, .handR] : [.armL, .foreL, .handL]
+            let up = chestR * Self.about(Z, 0.36 * swing + 0.04 * go + (0.07 + 0.012 * breath) * still) * Self.about(X, s * (0.030 * still - 0.02 * go)) * Self.about(Y, s * 0.16)
+            set(set3[0], up, on(.chest, S.shoulder * m) + V3(0, 0.002 * breath, 0))
+            let fore = up * Self.about(Y, s * 0.20) * Self.about(Z, 0.17 + 0.09 * go + 0.17 * max(0, swing + 0.3) * go); set(set3[1], fore, on(set3[0], S.elbow * m))
+            set(set3[2], fore * Self.about(Y, s * 0.15) * Self.about(Z, 0.05 + 0.06 * swing), on(set3[1], S.wrist * m))
+        }
+        // Legs reach from the hips to wherever the feet are
+        for (i, s) in [Float(1), -1].enumerated() {
+            let m = V3(1, 1, s), b: [Bone] = i == 0 ? [.thighR, .shinR, .footR, .toesR] : [.thighL, .shinL, .footL, .toesL], f = steps[i], R = f.R
+            var ankle = f.at; let H = on(.hips, S.hip * m), l1 = length(S.knee - S.hip), l2 = length(S.ankle - S.knee)
+            var way = ankle - H; let far = length(way), most = (l1 + l2) * 0.9985; if far > most { ankle = H + way / far * most; way = ankle - H }
+            let D = max(length(way), 0.2), dir = way / D, a = (l1 * l1 - l2 * l2 + D * D) / (2 * D), h = max(0, l1 * l1 - a * a).squareRoot()
+            let point = Self.about(Y, mix(yaw, f.turn, 0.6)) * X, bend = normalize(point - dir * dot(point, dir)), knee = H + dir * a + bend * h, right = normalize(cross(bend, -dir))
+            set(b[0], Self.frame(knee - H, right) * Self.frame(S.knee * m - S.hip * m, Z).transpose, H)
+            set(b[1], Self.frame(ankle - knee, right) * Self.frame(S.ankle * m - S.knee * m, Z).transpose, knee)
+            set(b[2], R, ankle); set(b[3], f.toes, on(b[2], S.ball * m))
+        }
+    }
+}
