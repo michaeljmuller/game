@@ -3,7 +3,7 @@ import QuartzCore
 import simd
 
 @MainActor private final class GameView: NSView {
-    let r: WalkRenderer, walker: Walker, sound = Ambience(), metal = CAMetalLayer(), help = NSTextField(labelWithString: "Click to look around    W A S D  walk    Shift  run    Space  jump    F  full screen    1 2 3  sharpness    Esc  free the mouse")
+    let r: WalkRenderer, walker: Walker, sound = Ambience(), metal = CAMetalLayer(), help = NSTextField(labelWithString: "Click to look around    W A S D  walk    Shift  run    Space  jump    F  full screen    1 2 3  sharpness    M  sound on or off    Esc  free the mouse")
     var scale: Float, keys = Set<UInt16>(), captured = false, last = 0.0, start = 0.0, count = 0, since = 0.0, heard = 0, tickNo = 0, gaps: [Double] = [], worstGap = 0.0, log: FileHandle?
     init(_ r: WalkRenderer, _ w: Walker, _ scale: Float) {
         self.r = r; walker = w; self.scale = scale
@@ -45,6 +45,7 @@ import simd
         case 53: capture(false)
         case 49: walker.jump = true
         case 3: window?.toggleFullScreen(nil)
+        case 46: sound.muted.toggle()
         case 18: scale = 0.5
         case 19: scale = 0.67
         case 20: scale = 1
@@ -66,7 +67,7 @@ import simd
         }
         if heard != walker.steps { heard = walker.steps; sound.step(wet: walker.wet) }; r.record?.mark(.sound)
         tickNo += 1; count += 1
-        if now - since > 1 { window?.title = String(format: "Island   %.0f frames a second   %.1f ms   %.0f%% of %.0f x %.0f", Double(count) / (now - since), r.gpuMs, scale * 100, size.width, size.height); writeLog(cam, T, Double(count) / (now - since), size); count = 0; since = now }; r.record?.view(cam, size, scale); r.record?.mark(.notes)
+        if now - since > 1 { window?.title = String(format: "Island   %.0f frames a second   %.1f ms   %.0f%% of %.0f x %.0f", Double(count) / (now - since), r.gpuMs, scale * 100, size.width, size.height) + (sound.muted ? "   sound off" : ""); writeLog(cam, T, Double(count) / (now - since), size); count = 0; since = now }; r.record?.view(cam, size, scale); r.record?.mark(.notes)
         guard size.width > 64, size.height > 64, window?.occlusionState.contains(.visible) == true else { r.record?.skip(); return }
         if metal.drawableSize != size { metal.drawableSize = size }
         r.resize(Int(size.width), Int(size.height), scale: scale)

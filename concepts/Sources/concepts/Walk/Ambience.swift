@@ -11,6 +11,8 @@ final class Ambience {
     private struct Bird { var age: Float = 9, length: Float = 0, f0: Float = 0, f1: Float = 0, wobble: Float = 0, pan: Float = 0, gain: Float = 0, phase: Float = 0, left = 0, gap: Float = 0 }
     private var birds = [Bird](repeating: Bird(), count: 4)
     private var engine: AVAudioEngine?
+    /// The M key changes this. It is saved, so the next start is silent too.
+    var muted = UserDefaults.standard.bool(forKey: "muted") { didSet { UserDefaults.standard.set(muted, forKey: "muted"); engine?.mainMixerNode.outputVolume = muted ? 0 : 0.8 } }
 
     /// How near are the water and the trees? Call a few times a second.
     func listen(at p: V2, ground: (V2) -> Float) {
@@ -72,7 +74,7 @@ final class Ambience {
             let b = UnsafeMutableAudioBufferListPointer(list)
             fill(b[0].mData!.assumingMemoryBound(to: Float.self), b[1].mData!.assumingMemoryBound(to: Float.self), Int(n)); return noErr
         }
-        e.attach(node); e.connect(node, to: e.mainMixerNode, format: f); e.mainMixerNode.outputVolume = 0.8
+        e.attach(node); e.connect(node, to: e.mainMixerNode, format: f); e.mainMixerNode.outputVolume = muted ? 0 : 0.8
         do { try e.start(); engine = e } catch { print("  no sound: \(error.localizedDescription)") }
     }
 }

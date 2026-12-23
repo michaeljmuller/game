@@ -22,6 +22,7 @@ terrain. The game saves the terrain in `concepts/out/cache` for later starts.
     Shift           run
     Space           jump
     F               full screen
+    M               sound on or off (the game remembers the choice)
     1  2  3         sharpness: 50%, 67% or 100% of full resolution
     Esc             release the mouse
 
