@@ -65,8 +65,9 @@ Games and pictures:
   end of design.md.
 - Raft, Valheim, Lost and The Vanishing of Ethan Carter, for mood and activities.
   contributing.md says what each one inspired.
-- Reference pictures of beaches that Mike supplied in December 2026, for the level of
-  detail. Where they came from was not recorded. Mike's own photos are not third-party.
+
+The beach reference photos described in design.md are Mike's own, so they are not
+third-party. Mike permits their use in the game.
 
 ## Candidates
 
