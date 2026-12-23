@@ -10,8 +10,10 @@ Vision
   conflicts, suggest an idea that fits, and ask the person to talk to Mike.
 
 Rules
-- Swift and Metal only. No game engine, third-party code or third-party assets. Ask before
-  making an exception.
+- Swift and Metal only. No game engine or third-party code. Ask before making an exception.
+- Third-party assets and data are allowed only if they are in the public domain or have a
+  license that permits reuse. Read docs/third-party.md first. Record every asset that is used
+  or studied there, in the same commit. Mark non-commercial ones, so they can be replaced.
 - The game, its name, island, story, art and music are original. Other works inform mood only.
 - Build directly on the Mac with Xcode. This is an agreed exception to the containers-only
   rule, because Apple's SDKs do not work in Linux containers. Install nothing else.

@@ -102,5 +102,7 @@ Mike wants to keep.
 
 - Follow the rules in CLAUDE.md. They cover original work, tools and story
   secrets.
+- Record every third-party asset in third-party.md, whether the game uses it or it was
+  only studied.
 - Do not reveal story secrets, even to Mike. Mike wants to be surprised.
 - Run `walk check` after a change. Every line must say `ok`.

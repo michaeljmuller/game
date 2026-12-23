@@ -6,6 +6,8 @@
 - design.md: what the game will be, and the decisions behind it.
 - concept-art.md: pictures that show the look of each region, and how to draw them
   again.
+- third-party.md: assets, data and research from other people that the game uses or that
+  were studied, with their licenses.
 - to-do.md: known problems and work that is not done yet.
 
 CLAUDE.md, in the top folder, holds the project rules. Claude Code reads it at the
