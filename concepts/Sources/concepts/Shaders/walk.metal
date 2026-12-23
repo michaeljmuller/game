@@ -329,7 +329,7 @@ static void objLook(int mat, float shade, float inst, float3 lp, float3 p, float
         float lichen = smoothstep(0.16, 0.30, fbm(p * 5.2 + inst * 31, 4)) * smoothstep(0.5, 1.3, p.y) * smoothstep(-0.2, 0.5, n.y);
         s.albedo = mix(s.albedo, float3(0.52, 0.50, 0.40), lichen * 0.45);
         s.albedo = mix(s.albedo, float3(0.10, 0.17, 0.03) * (0.8 + 0.6 * vnoise(p * 30)), moss * 0.85);
-        if (p.y < 0.2) s.albedo *= 0.45;
+        s.albedo *= mix(0.45, 1.0, smoothstep(0.10, 0.34, p.y + 0.10 * vnoise(p * 4)));
         break; }
     case 8: s.gloss = 0.8; s.albedo = float3(0.06, 0.055, 0.05); break;
     case 9: s.albedo = mix(float3(0.040, 0.125, 0.016), float3(0.195, 0.315, 0.040), shade) * (inst < 0 ? float3(1) : leafTint(inst)); s.translucent = 0.75; s.gloss = dist < 60 ? 0.7 : 0; s.rough = 0.28; break;
@@ -387,7 +387,10 @@ fragment Pixel objFragment(ObjOut in [[stage_in]], constant Frame &F [[buffer(0)
     if (dist < 70 && p.y < 4.5 && (mat == 5 || mat == 22 || mat == 23 || mat == 26) && inPatch(p.xz, F.patchBox)) {
         // Things on the beach sit in the sand: it drifts up against them, and little light reaches the join.
         float up = p.y - nearN.sample(linClamp, (p.xz - F.patchBox.xy) * F.patchBox.z).z; seat = mix(0.42, 1.0, smoothstep(0.0, mat == 26 ? 0.45 : 0.16, up));
-        if (mat == 5 || mat == 23) { float drift = smoothstep(0.075, 0.015, up + 0.05 * vnoise(p * 5) + 0.02 * vnoise(p * 23)) * smoothstep(3.9, 2.9, p.y) * smoothstep(0.1, 0.4, p.y); s.albedo = mix(s.albedo, paleSand(p) * 0.95, drift); s.n = normalize(mix(s.n, float3(0, 1, 0), drift * 0.7)); seat = mix(seat, 1.0, drift); }
+        if (mat == 5 || mat == 23) {
+            // Only where the ground itself is sand. In grass, damp soil and moss creep up the foot instead.
+            float sandy = smoothstep(3.7, 2.7, p.y - fbm(p * 0.02, 4) * 2) * smoothstep(0.9, 1.7, trailDist(p.xz)), join = smoothstep(0.075, 0.015, up + 0.05 * vnoise(p * 5) + 0.02 * vnoise(p * 23)) * smoothstep(0.1, 0.4, p.y), drift = join * smoothstep(0.55, 0.9, sandy);
+            s.albedo = mix(s.albedo, mix(float3(0.060, 0.055, 0.028), float3(0.045, 0.095, 0.018), saturate(0.5 + vnoise(p * 7))), join * (1 - smoothstep(0.55, 0.9, sandy)) * 0.75); s.albedo = mix(s.albedo, paleSand(p) * 0.95, drift); s.n = normalize(mix(s.n, float3(0, 1, 0), drift * 0.7)); seat = mix(seat, 1.0, drift); }
     }
     if (twig < 0 && dot(s.n, -v) < 0.02) s.n = n;
     float shut = underTrees(p, p.y - in.base, F, canopy);

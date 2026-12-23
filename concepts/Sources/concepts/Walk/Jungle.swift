@@ -156,6 +156,21 @@ enum Jungle {
         m.surface(60, 8, .shell, s) { u, v in let b = u * 6.283, arm = 0.34 + 0.66 * powf(abs(cosf(b * 2.5)), 1.7), R = 0.13 * arm * v; return V3(cosf(b) * R, 0.035 * (1 - v * v) + 0.004, sinf(b) * R) }
         return m
     }
+    /// Rock rounded by water and weather. Broken faces meet in soft edges, and the widest part stands above the ground,
+    /// so the sides go down steeply instead of spreading out like a tent.
+    static func wornRock(_ kind: Int, detail: Int) -> Mesh {
+        let shapes: [(size: V3, faces: Int, soft: Float, depth: ClosedRange<Float>)] = [
+            (V3(0.95, 0.68, 0.84), 7, 10, 0.78...0.96), (V3(1.10, 0.44, 0.88), 6, 12, 0.76...0.94), (V3(0.88, 0.74, 0.80), 9, 20, 0.70...0.90), (V3(1.00, 0.58, 0.74), 4, 7, 0.84...0.98), (V3(1.05, 0.60, 0.92), 8, 14, 0.74...0.94)]
+        let q = shapes[kind % shapes.count]; var r = RNG(910 + kind), m = Mesh(); let off = V3(r.next(), r.next(), r.next()) * 80
+        let faces = (0..<q.faces).map { _ in (normalize(V3(r.range(-1, 1), r.range(-0.5, 0.9), r.range(-1, 1))), r.range(q.depth.lowerBound, q.depth.upperBound)) }
+        m.surface(detail * 2, detail, .rock, r.next()) { a, b in
+            let th = a * 2 * .pi, ph = b * .pi, d = V3(sinf(ph) * cosf(th), cosf(ph), sinf(ph) * sinf(th)); var sum = expf(-q.soft)
+            for (n, k) in faces { let c = dot(d, n); if c > 0.05 { sum += expf(-q.soft * min(k / c, 4)) } }
+            let rad = -logf(sum) / q.soft + 0.16 * noise(d * 1.4 + off) + 0.06 * fbm(d * 3.1 + off, 3) + 0.022 * fbm(d * 10 + off, 3)
+            return d * rad * q.size + V3(0, q.size.y * 0.42, 0)
+        }
+        return m
+    }
     /// Fallen trunk going back to earth: moss, broken branches, shelf fungus and seedlings. The body and the
     /// broken ends share one outline, so there is never a gap between them.
     static func fallenLog(length L: Float, radius R: Float, seed: Int, level: Int) -> Mesh {
@@ -250,7 +265,7 @@ enum Jungle {
         let vineOf = [0, 1, 2, 3, 5], vines = add("vines", vineOf.map { trees[$0].vineKind() })
         let tree = add("trees", made[0..<trees.count].map { $0! }), shrub = add("shrubs", made[trees.count...].map { $0! })
         let palmAt = old.groups["palms"]!, palms = add("palms", palmAt.map { ObjectKind(lods: [old.meshes[$0]], ends: [140, 9000], card: true, trunk: 0.24, canopy: 1.5) })
-        let rocks = add("rocks", (0..<5).map { ObjectKind(lods: [boulder(seed: 30 + $0), boulder(seed: 30 + $0, detail: 26)], ends: [14, 420], solid: true) })
+        let rocks = add("rocks", (0..<5).map { ObjectKind(lods: [wornRock($0, detail: 80), wornRock($0, detail: 26)], ends: [14, 420], solid: true) })
         let plane = add("plane", old.groups["plane"]!.map { one(old.meshes[$0], 2500, solid: true) })
         let stones = add("stones", old.groups["stones"]!.map { one(old.meshes[$0], 900, solid: true) } + [stonePost(height: 2.2, seed: 15), stonePost(height: 2.9, seed: 16), stonePost(height: 1.5, seed: 17)].map { one($0, 400, solid: true) })
         let ferns = add("ferns", old.groups["ferns"]!.map { one(old.meshes[$0], 85) } + [lushFern(size: 0.9, trunk: 0, count: 17, seed: 1), lushFern(size: 0.6, trunk: 0, count: 13, seed: 3)].map { one($0, 45) })
