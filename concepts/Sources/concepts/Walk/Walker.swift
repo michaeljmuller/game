@@ -78,7 +78,7 @@ final class Walker {
     private var smoothY: Float?
     func camera(_ dt: Float) -> Camera {
         let y = pos.y + Self.eyeHeight, k = 1 - expf(-dt * 16); smoothY = smoothY.map { $0 + (y - $0) * (onGround ? k : 1) } ?? y
-        let bob = min(length(V2(vel.x, vel.z)) / 3, 1.3) * (onGround ? 1 : 0)
-        return Camera(eye: V3(pos.x, smoothY! + 0.014 * bob * sinf(stride * 2 * .pi), pos.z), yaw: yaw, pitch: pitch)
+        // The view stays steady. Mike does not want it to bob with the steps.
+        return Camera(eye: V3(pos.x, smoothY!, pos.z), yaw: yaw, pitch: pitch)
     }
 }

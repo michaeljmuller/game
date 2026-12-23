@@ -378,6 +378,8 @@ LESSONS FROM THE FIRST WALK
   fade into each other.
 - Distant water must be calm. Detail too small for a pixel becomes roughness, not flicker.
 - Running lengthens the stride. The pace of footsteps rises only a little.
+- The player's view stays steady. It does not bob with the steps, shake on rough ground or
+  rock with a boat. Mike does not enjoy that. If it is ever added, it is off by default.
 - Wind must be visible, as gusts that move through the trees.
 - Avoid even scattering. Plants grow in groups, with thickets, glades and rare giant trees.
 
