@@ -46,8 +46,11 @@ Regrowth: stumps grow back from sprout to full tree. They never grow through a b
 Building: a main activity. Simple pieces come first, such as foundations, walls, roofs and
 doors.
 
-Exploring: distance and height are the real obstacles. You craft things such as climbing
-gear, bridges, a glider or a boat to reach places you can already see.
+Exploring: every region is open from the first minute, and you can walk to all of them.
+Climbing gear, bridges, a glider or a boat make travel quicker or more fun, and reach odd
+corners such as a ledge or an islet. They are never needed to enter a region.
+
+Shaping the land: a main activity. See TERRAIN below.
 
 Combat: little or none, and never the focus. Creatures are few and mostly avoidable.
 
@@ -92,7 +95,7 @@ trees. The fire stays inside its own area. It never spreads to healthy land, nev
 anything you built, and does not come back.
 
 A healed place gives new materials and creatures, may reveal a clue, and can be seen from
-far away.
+far away. These are rewards, not keys: nothing else is locked behind them.
 
 Every patch of ground stores one health value. It drives plants, color, water, wildlife and
 sound, so the damaged and healed versions come from the same data.
@@ -101,6 +104,12 @@ sound, so the damaged and healed versions come from the same data.
 REGIONS
 
 One large island holds all of these, which should be impossible and is itself a clue.
+
+Regions are different, not harder. There is no order, no unlocking and no recommended level.
+Each has its own materials, food, building styles, creatures, damage and mood. No region's
+materials are required to survive in, travel through or heal another. A player who walks
+straight from the beach to the snow should have as good a time as one who never leaves the
+beach.
 
 Beach: turquoise shallows, warm sand, palms. At night, several moons light the water, and
 waves and footprints glow blue.
@@ -129,7 +138,17 @@ Every region is built around openings, paths and glimpses. The rules:
   creature, a good place to build or simply somewhere lovely. No dead ends without a reward.
 - Use light, sound and movement instead of markers: sun at the end of a dark path, the sound
   of water behind rocks, birds rising from one spot.
-- Healing opens new ones. A cleared stream uncovers steps, and regrown vines can be climbed.
+- Healing adds new ones, such as steps uncovered by a cleared stream. These are extras inside
+  a region. Healing never decides whether you can get into another region.
+- Invitations work within a region and between regions. Borders are places to be curious
+  about, not walls. From each region you can see something in at least two others.
+
+Between regions:
+- Beach to valley: the jungle trail, and a river mouth to follow upstream.
+- Valley to desert: a gorge where ferns give way to red walls, with warm light at the end.
+- Valley to peak: a stair beside a waterfall, with cold air and the first pine at the top.
+- Desert to peak: meltwater in a dry canyon, leading up to where it comes from.
+- Beach to desert: red sand mixing into white, and a sea arch cut through red rock.
 
 By region:
 - Beach: a gap in the jungle with old stone posts, a sea cave at low tide, a sandbar out to an
@@ -143,6 +162,37 @@ By region:
 
 A scripted test can check the first rule by sampling places people can stand and counting the
 invitations in view.
+
+
+TERRAIN
+
+Players can reshape the ground: dig, raise, flatten, smooth and make paths. It is a building
+tool, so it should feel precise and pleasant, with a clear preview. Changes are permanent
+until the player changes them back. Plants grow back on bare earth unless it is a path.
+
+Performance has to be designed in from the start. The trap is saving every spade stroke as
+its own object and replaying them all when an area loads. Areas with a lot of digging then
+get slower forever. As we understand it, Valheim began that way and later changed to storing
+the combined result for each area. We start there:
+- The untouched ground comes from the seed and is never saved.
+- The world is divided into tiles. A changed tile stores one grid of height differences and
+  one of surface type, so its cost is fixed no matter how often it is dug.
+- An edit rebuilds only the touched tiles: shape, collision, plants and shadows. This happens
+  in the background, with the old shape shown until the new one is ready.
+- Ground detail is made while the game runs, not prepared in advance, because it can change.
+  Streamed virtual geometry is for things that do not change, such as cliffs and ruins.
+- Distant views use the changed heights too, so a big earthwork is visible from far away.
+- In multiplayer, an edit is a request to the rules. Players receive changed tiles, not a
+  history of strokes.
+- Digging cannot destroy clues, ruins or the only route to a place, and cannot remove ground
+  that another player's building stands on without permission.
+
+Open question: a height grid cannot hold tunnels or overhangs. The starting assumption is a
+height grid, with natural caves and arches made as separate objects. Digging your own caves
+needs a 3D ground model, which costs more memory and is harder on the 8 GB machines.
+
+Test: a scripted player makes thousands of edits in one place. Frame time, memory, load time
+and save size must stay level.
 
 
 SKY AND WEATHER
