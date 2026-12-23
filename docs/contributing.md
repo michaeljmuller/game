@@ -17,6 +17,10 @@ The center of the game is building, gathering, crafting and exploring.
 Immersion is a large part of what Mike enjoys, so every place is beautiful, or
 is waiting for the player to make it beautiful.
 
+Mike likes places that lead the player on without an obvious path. A stream is a
+great example. Glades, valleys and other natural features also encourage a
+visit. The rules are under "Invitations to explore" in design.md.
+
 The pictures in concept-art.md show the look to aim for in each region.
 
 ## How the regions fit together

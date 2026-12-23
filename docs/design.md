@@ -138,6 +138,10 @@ Every region is built around openings, paths and glimpses. The rules:
   distances: one close, one across the valley, one on the horizon.
 - Show part of it, never all of it. A path bends out of sight, or an opening shows light but
   not what is making it.
+- Let the land do the leading. A path is the obvious invitation. A stream is a great example
+  of a less obvious one: it leads the player somewhere without looking like a route. Glades,
+  streams, valleys and other natural features all encourage a visit. Use them as well as
+  paths.
 - Always pay it off. Every path leads to something: a view, a clue, a useful material, a
   creature, a good place to build or simply somewhere lovely. No dead ends without a reward.
 - Use light, sound and movement instead of markers: sun at the end of a dark path, the sound
