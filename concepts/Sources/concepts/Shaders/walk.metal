@@ -239,9 +239,18 @@ static void groundLook(float3 p, float3 n, float biome, float dist, float shut, 
         if (path > 0 && dist < 25) s.n = normalize(mix(s.n, bump(p, n, 16, 0.30, 3), path));
     }
 }
+// Metres downstream, metres to the side, and the direction of the flow. Read by hand, because older chips cannot smooth this format.
+static float4 courseAt(float2 p, constant Frame &F, texture2d<float> t) {
+    float2 g = (p - F.patchBox.xy) * F.patchBox.z * (t.get_width() - 1), f = fract(g); uint2 i = uint2(clamp(floor(g), 0.0, float(t.get_width() - 2)));
+    return mix(mix(t.read(i), t.read(i + uint2(1, 0)), f.x), mix(t.read(i + uint2(0, 1)), t.read(i + uint2(1, 1)), f.x), f.y);
+}
+// Ripples drawn out along the stream and carried down it, small ones a little faster.
+static float brook(float2 c, float T) {
+    return vnoise(float3(c.x * 1.5 - T * 1.35, c.y * 3.4, T * 0.22)) + 0.5 * vnoise(float3(c.x * 3.4 - T * 3.4, c.y * 8.0, T * 0.35 + 9)) + 0.22 * vnoise(float3(c.x * 8.0 - T * 8.4, c.y * 17.0, T * 0.5 + 21));
+}
 fragment Pixel groundFragment(GroundOut in [[stage_in]], constant Frame &F [[buffer(0)]], constant Uniforms &U [[buffer(1)]],
                               texture2d<float> nearN [[texture(2)]], texture2d<float> farN [[texture(3)]], texture2d<float> sky [[texture(4)]],
-                              depth2d_array<float> S [[texture(5)]], texture2d<float> canopy [[texture(6)]]) {
+                              depth2d_array<float> S [[texture(5)]], texture2d<float> canopy [[texture(6)]], texture2d<float> course [[texture(9)]]) {
     float3 p = in.wp, v = p - F.eye.xyz; float dist = length(v); v /= dist;
     bool close = inPatch(p.xz, F.patchBox);
     float4 t = close ? nearN.sample(linClamp, (p.xz - F.patchBox.xy) * F.patchBox.z) : farN.sample(linClamp, (p.xz - F.farBox.xy) * F.farBox.z);
@@ -256,18 +265,21 @@ fragment Pixel groundFragment(GroundOut in [[stage_in]], constant Frame &F [[buf
     }
     float flow = smoothstep(0.35, 0.65, mark);
     if (mark > 0) {
-        // Shallow running water over pebbles.
-        float px = max(length(dfdx(p.xz)), length(dfdy(p.xz))), fine = saturate(1.3 - px * 34), c1 = vnoise(p * 7), c2 = vnoise(p * 17 + 4);
-        float3 bed = mix(float3(0.16, 0.13, 0.095), float3(0.46, 0.41, 0.33), saturate(0.45 + 0.7 * c1 * fine + 0.45 * c2 * fine));
-        s.albedo = mix(s.albedo * mix(1.0, 0.5, smoothstep(0.02, 0.4, mark)), bed * float3(0.62, 0.74, 0.70), flow);
+        // Shallow running water over pebbles. The pattern lives in the stream's own coordinates, so it always runs downstream.
+        float px = max(length(dfdx(p.xz)), length(dfdy(p.xz))), fine = saturate(1.3 - px * 34), T = F.eye.w; float3 q = p; float2 tilt = 0; float crest = 0;
         if (flow > 0) {
-            float2 down = n.xz / max(length(n.xz), 0.02), q = p.xz * 2.6; float T = F.eye.w * 0.55, k0 = fract(T), k1 = fract(T + 0.5), m = abs(k0 * 2 - 1); float2 g = 0;
-            for (int i = 0; i < 2; i++) {
-                float k = i ? k1 : k0, w = i ? m : 1 - m; float2 u = q - down * k * 2.0 + i * 17.3;
-                float a = vnoise(float3(u, 1)) + 0.5 * vnoise(float3(u * 2.7, 2)); g += w * float2(vnoise(float3(u + float2(0.07, 0), 1)) + 0.5 * vnoise(float3(u * 2.7 + float2(0.19, 0), 2)) - a, vnoise(float3(u + float2(0, 0.07), 1)) + 0.5 * vnoise(float3(u * 2.7 + float2(0, 0.19), 2)) - a);
-            }
-            s.n = normalize(mix(s.n, normalize(float3(-g.x * 0.55 * fine, 1, -g.y * 0.55 * fine)), flow)); s.gloss = max(s.gloss, 0.85 * flow); s.rough = mix(0.22, 0.05, fine);
-            s.albedo += flow * fine * 0.14 * smoothstep(0.17, 0.34, abs(g.x) + abs(g.y)) * smoothstep(0.03, 0.12, length(n.xz));
+            float4 c = courseAt(p.xz, F, course); float2 down = normalize(c.zw + 1e-5), side = float2(-down.y, down.x), e = float2(0.03, 0);
+            float h = brook(c.xy, T), hx = brook(c.xy + e, T) - h, hy = brook(c.xy + e.yx, T) - h; tilt = (down * hx + side * hy) / e.x * 0.050; crest = h;
+            float deep = 0.26 * smoothstep(1.15, 0.35, abs(c.y)); q.xz += v.xz / max(-v.y, 0.4) * deep * 0.75 - tilt * deep * 1.4;      // look through to the bed
+        }
+        float c1 = vnoise(q * 7), c2 = vnoise(q * 17 + 4);
+        float3 bed = mix(float3(0.16, 0.13, 0.095), float3(0.46, 0.41, 0.33), saturate(0.45 + 0.7 * c1 * fine + 0.45 * c2 * fine));
+        s.albedo = mix(s.albedo * mix(1.0, 0.5, smoothstep(0.02, 0.4, mark)), bed * float3(0.62, 0.78, 0.68), flow);
+        if (flow > 0) {
+            s.n = normalize(mix(s.n, normalize(float3(-tilt.x * fine, 1, -tilt.y * fine)), flow));
+            // Low reflections see the trees on the banks, not the sky.
+            float up = reflect(v, s.n).y; s.gloss = max(s.gloss, flow * mix(0.10, 0.85, smoothstep(0.12, 0.60, up))); s.rough = mix(0.22, 0.06, fine);
+            s.albedo += flow * fine * 0.16 * smoothstep(0.55, 0.95, crest);
         }
     }
     float sh = shadowAt(p, n, F, S, in.pos.xy);
@@ -335,8 +347,17 @@ static void objLook(int mat, float shade, float inst, float3 lp, float3 p, float
     case 24: s.albedo = mix(float3(0.075, 0.055, 0.018), float3(0.17, 0.12, 0.030), shade); s.translucent = 0.35; s.gloss = 0.9; s.rough = 0.2; break;
     case 26: s.albedo = shade > 0.95 ? float3(0.46, 0.37, 0.045) : mix(float3(0.030, 0.105, 0.010), float3(0.190, 0.350, 0.036), shade) * (0.85 + 0.3 * fract(inst * 7.31)); s.translucent = 0.55; s.gloss = dist < 60 ? 1.0 : 0.5; s.rough = 0.26; break;
     case 25: {      // rotting bark under moss
+        float fine = saturate(1.6 - dist / 5);
+        if (shade > 0.47) {      // broken wood: shade is the distance from the heart
+            float rr = saturate(shade * 2 - 1), warp = fbm(lp * 5, 3), ring = 0.5 + 0.5 * sin((rr + 0.05 * warp) * 62);
+            s.albedo = mix(float3(0.235, 0.150, 0.082), float3(0.40, 0.275, 0.160), 0.45 + 0.5 * warp) * mix(1.0, 0.42 + 0.75 * ring, saturate(1.5 - dist / 8)) * (0.85 + 0.3 * vnoise(lp * 60));
+            s.albedo *= mix(0.35, 1.0, smoothstep(0.04, 0.30, rr + 0.12 * warp));
+            s.albedo = mix(s.albedo, float3(0.075, 0.050, 0.034), smoothstep(0.90, 0.96, rr + 0.03 * warp));
+            float green = smoothstep(0.25, 0.60, fbm(lp * 3.1 + inst * 20, 4) + 0.55 * (rr - 0.6)); s.albedo = mix(s.albedo, float3(0.075, 0.140, 0.022) * (0.6 + 0.8 * vnoise(lp * 70)), green * 0.8);
+            if (dist < 40) s.n = bump(lp, n, 26, 0.30, 2); break;
+        }
         float3 b = float3(0.13, 0.085, 0.055) * (0.7 + 0.8 * fbm(lp * float3(4, 22, 22), 3)); float moss = smoothstep(-0.55, 0.75, n.y * 0.6 + 1.1 * fbm(lp * 2.6 + inst * 20, 4));
-        s.albedo = mix(b, float3(0.085, 0.165, 0.022) * (0.75 + 0.7 * vnoise(lp * 34)), moss); if (dist < 40) s.n = bump(lp, n, 12, 0.5, 3); break; }
+        s.albedo = mix(b, float3(0.085, 0.165, 0.022) * (0.75 + 0.7 * vnoise(lp * 34)), moss); s.albedo *= mix(1.0, 0.55 + 0.9 * vnoise(lp * 150), fine); if (dist < 40) s.n = bump(lp, n, 12, 0.5, 3); if (fine > 0) s.n = normalize(mix(s.n, bump(lp, s.n, 95, 0.4, 2), fine)); break; }
     default: s.albedo = 0.5;
     }
 }

@@ -85,3 +85,32 @@ func portraits(_ r: WalkRenderer) {
         r.save(t, out.appendingPathComponent("animal-\(s).png"))
     }
 }
+
+/// Films the stream from straight above at several places, and measures which way its pattern moves.
+/// Whatever stays the same over the whole film, such as pebbles, is taken out first.
+func measureCreek(_ r: WalkRenderer) -> Bool {
+    let N = 480, t = r.target(N, N), R = 28; r.resize(N, N, scale: 1); var ok = true, places = 0, last: Float = 1e9
+    func shot(_ c: Camera, _ T: Float) -> [Float] {
+        r.cut(); for k in 0..<12 { r.draw(c, time: T + Float(k - 11) / 2000, into: t) }
+        var px = [Float16](repeating: 0, count: N * N * 4); t.getBytes(&px, bytesPerRow: N * 8, from: MTLRegionMake2D(0, 0, N, N), mipmapLevel: 0); return (0..<N * N).map { Float(px[$0 * 4 + 1]) }
+    }
+    for metres in stride(from: Float(20), to: 170, by: 15) {
+        // Find the middle of the stream this far down.
+        var best = V2(0, 0), miss: Float = 1e9
+        for x in stride(from: Float(-34), to: 132, by: 0.5) { for z in stride(from: Float(-200), to: -140, by: 0.5) { let c = Jungle.course(V2(x, z)), m = abs(c.along - metres) + abs(c.across) * 2; if Jungle.stream(V2(x, z)).d < 0.8, m < miss { miss = m; best = V2(x, z) } } }
+        guard miss < 1.5 else { continue }
+        let e: Float = 0.5, d = normalize(V2(Jungle.course(best + V2(e, 0)).along - Jungle.course(best - V2(e, 0)).along, Jungle.course(best + V2(0, e)).along - Jungle.course(best - V2(0, e)).along)), y = r.ground(best), side = V2(-d.y, d.x) * 0.7
+        let level = abs(r.ground(best + side) - r.ground(best - side)), sag = max(r.ground(best + side), r.ground(best - side)) - y, drop = last - y; last = y
+        let cam = Camera(eye: V3(best.x, y + 1.3, best.y), yaw: atan2f(d.x, -d.y), pitch: -1.5), step: Float = 0.05, film = (0..<5).flatMap { [shot(cam, 30 + Float($0) * 1.7), shot(cam, 30 + Float($0) * 1.7 + step)] }, M = 90
+        let still = (0..<N * N).map { i in film.reduce(Float(0)) { $0 + $1[i] } / Float(film.count) }, moving = film.map { f in zip(f, still).map { $0 - $1 } }
+        var top: (Float, Int, Int) = (-1e9, 0, 0)       // the picture's top is downstream
+        for dy in -R...R { for dx in -R...R {
+            var sa: Float = 0, sb: Float = 0, ab: Float = 0, aa: Float = 0, bb: Float = 0, n: Float = 0
+            for s in 0..<5 { let a = moving[s * 2], b = moving[s * 2 + 1]; for v in stride(from: N / 2 - M, to: N / 2 + M, by: 4) { for u in stride(from: N / 2 - M, to: N / 2 + M, by: 4) { let p = a[v * N + u], q = b[(v + dy) * N + u + dx]; sa += p; sb += q; ab += p * q; aa += p * p; bb += q * q; n += 1 } } }
+            let k = (ab - sa * sb / n) / max(1e-9, ((aa - sa * sa / n) * (bb - sb * sb / n)).squareRoot()); if k > top.0 { top = (k, dx, dy) }
+        } }
+        let scale = 2 * 1.3 * tanf(cam.fov / 2 * .pi / 180) / Float(N) / step, down = Float(-top.2) * scale, across = Float(top.1) * scale, good = down > 0.3 && abs(across) < down * 0.5 && drop > 0 && max(level, abs(sag)) < 0.05
+        print(String(format: "  %@ %3.0f m: pattern moves %.2f m/s downstream, %.2f sideways (match %.2f); water drops %.2f m, tilt %.3f, sag %.3f", good ? "ok  " : "FAIL", metres, down, across, top.0, drop > 1e6 ? 0 : drop, level, sag)); ok = ok && good; places += 1
+    }
+    return ok && places > 5
+}

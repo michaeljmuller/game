@@ -19,7 +19,9 @@ func walkMode() {
         r.resize(width, height, scale: scale)
         let t = r.target(width, height)
         let places: [(String, Camera)] = [("start", stand(0, 0, -0.06, 0.055)), ("wreck", stand(-4.5, -20, -0.75, -0.03)), ("trail", stand(15, -62, 0.28, 0.03)), ("arch", stand(33, -112, 0.25, 0.10)), ("sea", stand(-6, -4, -1.2, -0.05)), ("tideline", stand(2.5, -44, 0.25, -0.32)), ("dunes", stand(9, -36, 0.9, -0.10)), ("pools", stand(Jungle.tidePools.x + 5.5, Jungle.tidePools.y + 6, -0.75, -0.30)),
-            ("stream", stand(49, -168, -0.7, -0.12)), ("ring", stand(97, -99, 1.0, 0.02)), ("jungle", stand(72, -88, 0.9, 0.06)), ("glade", { let g = Jungle.glade(); return stand(g.x - 5, g.y + 7, 0.6, 0.06) }()), ("vines", stand(29, -97, 0.55, 0.12)), ("mounds", { let g = Jungle.moundSpot ?? V2(0, 0); return stand(g.x - 4.2, g.y + 3.2, 0.93, -0.12) }()), ("shells", Camera(eye: V3(2.15, r.ground(V2(2.15, -3.7)) + 0.55, -3.7), yaw: 0.56, pitch: -0.52)), ("stump", stand(2.2, -14.6, 0.85, -0.25))]
+            ("stream", stand(49, -168, -0.7, -0.12)), ("ring", stand(97, -99, 1.0, 0.02)), ("jungle", stand(72, -88, 0.9, 0.06)), ("glade", { let g = Jungle.glade(); return stand(g.x - 5, g.y + 7, 0.6, 0.06) }()), ("vines", stand(29, -97, 0.55, 0.12)), ("mounds", { let g = Jungle.moundSpot ?? V2(0, 0); return stand(g.x - 4.2, g.y + 3.2, 0.93, -0.12) }()), ("shells", Camera(eye: V3(2.15, r.ground(V2(2.15, -3.7)) + 0.55, -3.7), yaw: 0.56, pitch: -0.52)), ("stump", stand(2.2, -14.6, 0.85, -0.25)),
+            ("log", { let g = Jungle.logSpot ?? V2(0, 0), e = g * 2 - Jungle.logEnd, d = normalize(e - g), c = e + d * 1.3 - V2(-d.y, d.x) * 0.9, l = g + (e - g) * 0.85 - c; return stand(c.x, c.y, atan2f(l.x, -l.y), -0.55) }()),
+            ("logside", { let g = Jungle.logSpot ?? V2(0, 0), d = normalize(Jungle.logEnd - g), c = g + V2(-d.y, d.x) * 5, l = g - c; return stand(c.x, c.y, atan2f(l.x, -l.y), -0.22) }())]
             .filter { args.count < 3 || args.dropFirst(2).contains($0.0) }
         for (name, cam) in places {
             for _ in 0..<120 { r.life?.update(1 / 60, player: cam.eye) }
@@ -66,6 +68,7 @@ func walkMode() {
     case "replay": replayLog(r)
     case "here": redrawLatest(r)
     case "twigs": r.saveTwigs(out.appendingPathComponent("twigs.png"))
+    case "creek": if !measureCreek(r) { fail("The stream does not run downstream everywhere") }
     case "shimmer": measureShimmer(r, scale: scale)
     case "sound":
         let s = Ambience(); s.shore = 0.8; s.forest = 0.7; s.step(wet: false)

@@ -14,6 +14,8 @@ final class Terrain {
     let kind: Kind
     /// Extra landforms and ground markings used by the real-time version: streams, hollows and side paths.
     var relief: ((V2, Float) -> Float)?, marks: ((V2) -> Float)?
+    /// Last word on the height, after all small detail: keeps the surface of a stream level from bank to bank.
+    var level: ((V2, Float) -> Float)?
     /// 1 where the ground is mesa rock.
     func biome(_ p: V2) -> Float { kind == .beach ? Beach.mesa(p).mask : kind == .valley ? Valley.biome(p) : 0.5 }
 
@@ -140,7 +142,7 @@ final class Terrain {
     }
     /// Height with small wind-shaped drifts, for ground close to the camera.
     func detailed(_ p: V2) -> Float {
-        if kind == .beach { let b = height(p); return Beach.detailed(p, relief?(p, b) ?? b, ripples: relief == nil ? 1 : 0.3) }
+        if kind == .beach { let b = height(p), y = Beach.detailed(p, relief?(p, b) ?? b, ripples: relief == nil ? 1 : 0.3); return level?(p, y) ?? y }
         if kind == .desert { return Desert.detailed(p, Desert.base(p)) }
         if kind == .valley { return Valley.detailed(p, height(p)) }
         let b = height(p)

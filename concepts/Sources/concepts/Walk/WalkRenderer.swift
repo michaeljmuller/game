@@ -33,7 +33,7 @@ final class WalkRenderer {
     private struct Slot { var start: UInt32, count: UInt32, base: Int32, capacity: Int, card: Bool, cut: Bool }
     private var slots: [Slot] = [], slotBase: [UInt32] = []
     private var argBufs: [MTLBuffer] = [], idBuf: MTLBuffer!
-    private var nearH: MTLTexture!, farH: MTLTexture!, nearN: MTLTexture!, farN: MTLTexture!, sky: MTLTexture!, canopy: MTLTexture!
+    private var nearH: MTLTexture!, farH: MTLTexture!, nearN: MTLTexture!, farN: MTLTexture!, course: MTLTexture!, sky: MTLTexture!, canopy: MTLTexture!
     private var twigs: MTLTexture!, twigNormals: MTLTexture!
     private var cards: MTLTexture!, cardNormals: MTLTexture!, shadowMap: MTLTexture!
     private let depthOn: MTLDepthStencilState, depthSky: MTLDepthStencilState, depthOff: MTLDepthStencilState, depthShadow: MTLDepthStencilState
@@ -143,6 +143,16 @@ final class WalkRenderer {
         nearH = a.0; nearN = a.1; fineHeights = a.2
         let b = build(land.n, land.origin, land.cell) { self.land.height($0) } _: { self.land.biome($0) }
         farH = b.0; farN = b.1; mipmap([nearN, farN])
+
+        // For the stream: metres downstream, metres to the side, and the direction of the flow.
+        let C = 600, step = land.patchSize / Float(C - 1); var flow = [SIMD4<Float>](repeating: .zero, count: C * C)
+        flow.withUnsafeMutableBufferPointer { b in nonisolated(unsafe) let p = b.baseAddress!, o = land.patchMin
+            DispatchQueue.concurrentPerform(iterations: C) { z in for x in 0..<C {
+                let q = o + V2(Float(x), Float(z)) * step; if Jungle.stream(q).d > 4 { continue }
+                let a = Jungle.course(q), e: Float = 0.4, g = V2(Jungle.course(q + V2(e, 0)).along - Jungle.course(q - V2(e, 0)).along, Jungle.course(q + V2(0, e)).along - Jungle.course(q - V2(0, e)).along), d = g / max(length(g), 1e-5)
+                p[z * C + x] = SIMD4(a.along, a.across, d.x, d.y)
+            } } }
+        course = texture(C, C, .rgba32Float, shared: true); course.replace(region: MTLRegionMake2D(0, 0, C, C), mipmapLevel: 0, withBytes: flow, bytesPerRow: C * 16)
 
         // One flat grid, used by every ring. Rings leave a hole where the finer ring sits.
         let H = 128, W = H * 2 + 1
@@ -438,7 +448,7 @@ final class WalkRenderer {
             for (s, q) in slots.enumerated() where q.card == card && (card || q.cut == cut) { e.drawIndexedPrimitives(type: .triangle, indexType: .uint32, indexBuffer: ib, indexBufferOffset: 0, indirectBuffer: args, indirectBufferOffset: ((fading ? 5 * S : 0) + s) * 20) }
         }
         e.setRenderPipelineState(render["beast"]!); drawAnimals(e)
-        e.setRenderPipelineState(render["ground"]!); e.setVertexBuffer(grid, offset: 0, index: 1); e.setVertexTexture(nearH, index: 0); e.setVertexTexture(farH, index: 1); e.setFragmentTexture(nearN, index: 2); e.setFragmentTexture(farN, index: 3)
+        e.setRenderPipelineState(render["ground"]!); e.setFragmentTexture(course, index: 9); e.setVertexBuffer(grid, offset: 0, index: 1); e.setVertexTexture(nearH, index: 0); e.setVertexTexture(farH, index: 1); e.setFragmentTexture(nearN, index: 2); e.setFragmentTexture(farN, index: 3)
         e.drawIndexedPrimitives(type: .triangle, indexCount: gridCount, indexType: .uint32, indexBuffer: gridIdx, indexBufferOffset: 0, instanceCount: 1, baseVertex: 0, baseInstance: 0)
         e.drawIndexedPrimitives(type: .triangle, indexCount: ringCount, indexType: .uint32, indexBuffer: ringIdx, indexBufferOffset: 0, instanceCount: 9, baseVertex: 0, baseInstance: 1)
         e.setRenderPipelineState(render["sky"]!); e.setDepthStencilState(depthSky); e.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: 3)

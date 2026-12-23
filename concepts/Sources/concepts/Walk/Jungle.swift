@@ -14,6 +14,7 @@ enum Jungle {
     nonisolated(unsafe) private(set) static var tidePools = V2(0, 0)
     /// A shrub mound to take test pictures of.
     nonisolated(unsafe) private(set) static var moundSpot: V2?
+    nonisolated(unsafe) private(set) static var logSpot: V2?, logEnd = V2(0, 0)
 
     /// Distance from a line of points, and how far along it, 0...1.
     static func near(_ line: [V2], _ p: V2) -> (d: Float, t: Float) {
@@ -26,6 +27,18 @@ enum Jungle {
     }
     static func bend(_ p: V2) -> V2 { p + V2(noise(V3(p.x / 9, 1, p.y / 9)), noise(V3(p.x / 9, 6, p.y / 9))) * 2.6 }
     static func stream(_ p: V2) -> (d: Float, t: Float) { let q = near(streamPath, bend(p)); return (q.d - 0.35 * noise(V3(p.x / 2.5, 3, p.y / 2.5)), q.t) }
+    /// Where a point lies on the stream: metres downstream, metres to the side, and its share of the whole length.
+    /// Neighbouring stretches blend into each other, so nothing jumps at the bends.
+    static func course(_ p: V2) -> (along: Float, across: Float, share: Float) {
+        let q = bend(p), n = streamPath.count - 1; var d = [Float](), a = [V3](), start: Float = 0
+        for k in 0..<n {
+            let o = streamPath[k], L = length(streamPath[k + 1] - o), u = (streamPath[k + 1] - o) / L, v = q - o, s = dot(v, u), c = max(0, min(L, s))
+            d.append(length(v - u * c)); a.append(V3(start + s, v.y * u.x - v.x * u.y, (Float(k) + c / L) / Float(n))); start += L
+        }
+        let near = d.min()!; var sum = V3(0, 0, 0), total: Float = 0
+        for k in 0..<n { let w = expf(-(d[k] - near) / 0.8); sum += a[k] * w; total += w }
+        sum /= total; return (sum.x, sum.y, sum.z)
+    }
     static func side(_ p: V2) -> Float { min(near(sidePath, bend(p)).d, length(p - ring) - 4) }
     /// Kept clear of trees: trail, clearing, side path, ring and stream.
     static func open(_ p: V2) -> Float { min(Beach.open(p), min(near(sidePath, bend(p)).d - 0.6, min(length(p - ring) - ringRadius, stream(p).d - 0.6))) }
@@ -56,6 +69,11 @@ enum Jungle {
                 y = min(y, max(bank, min(y, b)))
             }
             return y
+        }
+        land.level = { p, y in
+            let d = stream(p).d; if d > 1.5 { return y }
+            let g = min(course(p).share, 0.9999) * Float(n), i = Int(max(0, g)), b = mix(bed[i], bed[i + 1], max(0, g) - Float(i)) + 0.05
+            return mix(y, b, smooth(1.45, 1.15, d) * smooth(-1, 1.5, Beach.inland(p)))
         }
         // Above zero is stream, below zero is side path.
         land.marks = { p in
@@ -138,18 +156,46 @@ enum Jungle {
         m.surface(60, 8, .shell, s) { u, v in let b = u * 6.283, arm = 0.34 + 0.66 * powf(abs(cosf(b * 2.5)), 1.7), R = 0.13 * arm * v; return V3(cosf(b) * R, 0.035 * (1 - v * v) + 0.004, sinf(b) * R) }
         return m
     }
-    /// Fallen trunk going back to earth: moss, shelf fungus and seedlings.
-    static func fallenLog(length L: Float, radius R: Float, seed: Int) -> Mesh {
-        var r = RNG(seed), m = Mesh(); let off = r.next() * 60
-        m.surface(30, 60, .mossy, 0.4) { u, v in
-            let b = u * 6.283, x = (v - 0.5) * L, k = R * (1 - 0.22 * v) * (1 + 0.26 * noise(V3(cosf(b) * 1.5, sinf(b) * 1.5, x * 0.9 + off)) + 0.05 * cosf(b * 9)) * (v < 0.012 || v > 0.988 ? 0.72 : 1)
-            return V3(x, R * 0.55 + sinf(b) * k + 0.16 * sinf(x * 0.7 + off), cosf(b) * k + 0.34 * sinf(x * 0.42 + off))
+    /// Fallen trunk going back to earth: moss, broken branches, shelf fungus and seedlings. The body and the
+    /// broken ends share one outline, so there is never a gap between them.
+    static func fallenLog(length L: Float, radius R: Float, seed: Int, level: Int) -> Mesh {
+        var r = RNG(seed), m = Mesh(); let off = r.next() * 60, sides = level == 0 ? 72 : 24
+        func middle(_ x: Float) -> V3 { V3(x, R * 0.62 + 0.05 * sinf(x * 0.7 + off), 0.05 * L * sinf(x * 2.6 / L + off)) }
+        func around(_ b: Float) -> V3 { V3(0, sinf(b), cosf(b)) }
+        func radius(_ b: Float, _ x: Float) -> Float {
+            let c = cosf(b), s = sinf(b)
+            return R * (1 - 0.22 * (x / L + 0.5)) * (1 + 0.17 * noise(V3(c * 1.3, s * 1.3, x * 0.8 + off)) + 0.035 * noise(V3(c * 5, s * 5, x * 1.6 + off)) + 0.022 * cosf(b * 17 + 4 * noise(V3(c * 2, s * 2, x * 1.3 + off))))
         }
-        for e: Float in [-1, 1] { let x = e * L * 0.488; m.surface(20, 3, .bark, 0.9) { u, v in V3(x, R * 0.55 + 0.16 * sinf(x * 0.7 + off) + sinf(u * 6.283) * R * 0.72 * v, 0.34 * sinf(x * 0.42 + off) + cosf(u * 6.283) * R * 0.72 * v) } }
-        for _ in 0..<4 { let x = r.range(-0.4, 0.4) * L, a = r.range(0.2, 2.9), d = V3(r.range(0.1, 0.7), sinf(a), cosf(a)), o = V3(x, R * 0.55, 0.34 * sinf(x * 0.42 + off)); m.tube([o, o + d * R * 1.5, o + d * R * r.range(2.0, 3.6)], [R * 0.26, R * 0.20, R * 0.10], 8, .mossy, 0.5, caps: true) }
-        for _ in 0..<14 { let x = r.range(-0.45, 0.45) * L, g: Float = r.next() < 0.5 ? 1 : -1, y = R * r.range(0.5, 1.0), w = r.range(0.05, 0.13)
-            m.surface(10, 2, .shell, 0.95) { u, v in let b = (u - 0.5) * 3.14; return V3(x + sinf(b) * w * v, y - 0.012 * v, g * (R * 0.86 + cosf(b) * w * v)) } }
-        for _ in 0..<22 { let x = r.range(-0.47, 0.47) * L, a = r.next() * 6.28, o = V3(x, R * 1.5, r.range(-0.4, 0.4) * R), h = r.range(0.08, 0.3), d = V3(cosf(a), 1.2, sinf(a)) * h, w = V3(-sinf(a), 0, cosf(a)) * h * 0.22, s = r.next(); m.tri(o, o + d * 0.55 + w, o + d, .leaf, s); m.tri(o, o + d, o + d * 0.55 - w, .leaf, s) }
+        func edge(_ b: Float, _ e: Float) -> Float { e * (L / 2 + R * (0.16 * noise(V3(cosf(b) * 1.8, sinf(b) * 1.8, e * 9 + off)) + 0.10 * noise(V3(cosf(b) * 6, sinf(b) * 6, e * 7 + off)))) }
+        m.surface(sides, level == 0 ? 110 : 40, .mossy, 0.4) { u, v in let b = u * 2 * .pi, x = mix(edge(b, -1), edge(b, 1), v); return middle(x) + around(b) * radius(b, x) }
+        // Bare wood. The shade runs from 0.5 at the heart to 1 at the bark, and the shader draws the rings from it.
+        func wood(_ nv: Int, _ out: V3, _ f: (Float, Float) -> V3) {
+            let first = m.v.count; m.surface(sides, nv, .mossy, 0.5, f)
+            for k in first..<m.v.count { let row = (k - first) / (sides + 1); m.v[k] = Vertex(m.v[k].p, row == 0 ? out : V3(m.v[k].nx, m.v[k].ny, m.v[k].nz), .mossy, 0.5 + 0.5 * Float(row) / Float(nv)) }
+        }
+        for e: Float in [-1, 1] {
+            wood(level == 0 ? 16 : 6, V3(e, 0, 0)) { u, v in
+                let b = u * 2 * .pi, x = edge(b, e), q = around(b) * radius(b, x) * v, inner = e * (L / 2 - R * (0.10 + 0.07 * noise(V3(q.y / R * 3, q.z / R * 3, e * 5 + off))))
+                return middle(x) * V3(0, 1, 1) + q + V3(mix(inner, x, smooth(0.80, 1, v)), 0, 0)
+            }
+        }
+        for _ in 0..<4 {
+            let x = r.range(-0.4, 0.4) * L, a = r.range(0.4, 2.7), lean = r.range(0.1, 0.7), d = normalize(around(a) + V3(lean, 0, 0)), w = normalize(cross(d, V3(1, 0, 0))), h = cross(d, w), o = middle(x) + around(a) * R * 0.55, S = R * r.range(1.0, 2.2), t = R * r.range(0.13, 0.24), q = r.next() * 40
+            func stub(_ b: Float, _ v: Float) -> V3 { o + d * (S * v + (v > 0.5 ? t * 0.7 * noise(V3(cosf(b) * 2, sinf(b) * 2, q)) : 0)) + (w * cosf(b) + h * sinf(b)) * t * (1 + 0.9 * smooth(0.55, 0.15, v) - 0.3 * v) * (1 + 0.2 * noise(V3(cosf(b) * 1.5, sinf(b) * 1.5, v * 3 + q))) }
+            m.surface(sides / 3, 12, .mossy, 0.4) { u, v in stub(u * 2 * .pi, v) }
+            wood(4, d) { u, v in let b = u * 2 * .pi, c = o + d * (S - t * 0.15); return c + (stub(b, 1) - c) * v }
+        }
+        // Shelf fungus grows out of the sides, in small groups.
+        var x: Float = 0, side: Float = 1
+        for k in 0..<14 {
+            if k % 4 == 0 { x = r.range(-0.42, 0.42) * L; side = r.next() < 0.5 ? 0 : .pi }
+            let b = side + r.range(-0.1, 0.75) * (side == 0 ? 1 : -1), px = x + r.range(-0.25, 0.25), n = around(b), o = middle(px) + n * (radius(b, px) - 0.012), g: Float = n.z < 0 ? -1 : 1, W = r.range(0.04, 0.10)
+            m.surface(12, 5, .shell, 0.95) { u, v in let a = (u - 0.5) * 3.3, c = min(v * 1.7, 1), under = max(0, (v - 0.6) / 0.4); return o + V3(sinf(a) * W * c * (1 - 0.35 * under), 0.020 * (1 - c * c) - 0.022 * under, g * cosf(a) * W * c * (1 - 0.6 * under)) }
+        }
+        for _ in 0..<22 {
+            let x = r.range(-0.47, 0.47) * L, b = r.range(1.0, 2.1), a = r.next() * 6.28, d = normalize(V3(cosf(a) * 0.7, 1, sinf(a) * 0.7)), w = normalize(cross(d, V3(sinf(a), 0.1, -cosf(a)))), S = r.range(0.08, 0.24)
+            m.picture(from: middle(x) + around(b) * (radius(b, x) - 0.01), along: d, across: w, size: S, normal: V3(d.x * 0.5, 0.85, d.z * 0.5), r.next() < 0.6 ? .sprig : .leafOne, r.next(), curved: level == 0)
+        }
         return m
     }
     /// Clump of very large heart-shaped leaves on arching stalks.
@@ -230,7 +276,7 @@ enum Jungle {
         let fans = add("fan palms", [2.4, 3.4].map { ObjectKind(lods: [BeachPlants.fanPalm(height: $0, seed: Int($0 * 100))], ends: [240], trunk: 0.16) })
         let conches = add("conches", (0..<3).map { one(BeachPlants.conch(seed: 240 + $0), 45) })
         let stumps = add("stumps", (0..<2).map { ObjectKind(lods: [BeachPlants.stump(seed: 250 + $0, level: 0), BeachPlants.stump(seed: 250 + $0, level: 1)], ends: [22, 400], solid: true) })
-        let logs = add("logs", [(7, 0.42, 1), (4.2, 0.30, 2), (10, 0.62, 3)].map { L, R, s in one(fallenLog(length: L, radius: R, seed: 180 + s), 130, solid: true) })
+        let logs = add("logs", [(7, 0.42, 1), (4.2, 0.30, 2), (10, 0.62, 3)].map { L, R, s in ObjectKind(lods: [fallenLog(length: L, radius: R, seed: 180 + s, level: 0), fallenLog(length: L, radius: R, seed: 180 + s, level: 1)], ends: [16, 130], solid: true) })
 
         var r = RNG(4242)
         func put(_ mesh: Int, _ p: V2, _ s: Float = 1, sink: Float = 0.05, angle: Float? = nil) { world.place.append(Placement(mesh: mesh, pos: V3(p.x, land.ground(p) - sink, p.y), angle: angle ?? r.next() * 6.28, scale: s, shade: r.next())) }
@@ -278,7 +324,15 @@ enum Jungle {
             else if x < 0.075 && o > 2 && sort > 0.12 { put(shrub + 1 + min(3, Int((sort - 0.12) * 9)), p, r.range(0.35, 1.25)) }
             else if x < 0.082 && o > 2.4 { put(shrub, p, r.range(0.35, 1.2)) }
             else if x < 0.0835 + 0.006 * wet && o > 2.4 { put(pick(treeFerns, 2), p, r.range(0.75, 1.35), sink: 0.1) }
-            else if x < 0.0850 && o > 3.2 { put(pick(logs, 3), p, r.range(0.6, 1.1), sink: 0.14) }
+            else if x < 0.0850 && o > 3.2 {
+                // A trunk comes to rest across the slope, and clear of the trail.
+                let k = pick(logs, 3), size = r.range(0.6, 1.1), first = r.next() * 6.28, half = [3.5, 2.1, 5][k - logs] * size
+                func along(_ a: Float) -> [V2] { [-1, -0.5, 0, 0.5, 1].map { p + V2(cosf(a), -sinf(a)) * (half * $0) } }
+                func cost(_ a: Float) -> Float { let q = along(a), h = q.map { land.ground($0) }; return h.max()! - h.min()! + (q.contains { Beach.trail($0) < 1.8 || side($0) < 0.9 } ? 50 : 0) }
+                let a = (0..<24).map { first + Float($0) * .pi / 24 }.min { cost($0) < cost($1) }!, low = along(a).map { land.ground($0) }.min()!
+                if cost(a) < 1.2 { put(k, p, size, sink: 0.04 + 0.7 * (land.ground(p) - low), angle: a); if Jungle.logSpot == nil || length(p - V2(30, -80)) < length(Jungle.logSpot! - V2(30, -80)) { Jungle.logSpot = p; Jungle.logEnd = along(a)[4] } }
+                else { _ = r.next() }
+            }
             else if x < 0.089 + 0.02 * wet { let s = 0.10 + 1.0 * powf(r.next(), 5); if o > s + 0.6 || s < 0.3 { put(pick(rocks, 5), p, s, sink: s * 0.28) } }
             else if x < 0.0925 && patch > 0 { put(pick(creepers, 3), p, r.range(0.8, 1.7), sink: 0) }
             else if x < 0.0925 + 0.34 * sun * smooth(-0.35, 0.3, patch) { put(sort > 0 ? grass + 4 : pick(grass, 3), p, r.range(0.5, 1.05)) }
