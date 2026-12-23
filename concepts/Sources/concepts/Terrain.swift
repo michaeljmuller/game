@@ -12,6 +12,8 @@ final class Terrain {
 
     enum Kind { case peak, beach, valley, desert }
     let kind: Kind
+    /// Extra landforms and ground markings used by the real-time version: streams, hollows and side paths.
+    var relief: ((V2, Float) -> Float)?, marks: ((V2) -> Float)?
     /// 1 where the ground is mesa rock.
     func biome(_ p: V2) -> Float { kind == .beach ? Beach.mesa(p).mask : kind == .valley ? Valley.biome(p) : 0.5 }
 
@@ -138,7 +140,7 @@ final class Terrain {
     }
     /// Height with small wind-shaped drifts, for ground close to the camera.
     func detailed(_ p: V2) -> Float {
-        if kind == .beach { return Beach.detailed(p, height(p)) }
+        if kind == .beach { let b = height(p); return Beach.detailed(p, relief?(p, b) ?? b) }
         if kind == .desert { return Desert.detailed(p, Desert.base(p)) }
         if kind == .valley { return Valley.detailed(p, height(p)) }
         let b = height(p)

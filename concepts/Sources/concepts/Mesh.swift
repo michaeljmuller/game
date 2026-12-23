@@ -1,7 +1,9 @@
 import simd
 
 enum Mat: Int { case terrain = 0, water, needle, bark, snow, rock, wood, lamp, metal
-    case leaf, palmLeaf, grass, paint, stripe, glass, flower, foam, palmBark, falls, flame, char, redRock }
+    case leaf, palmLeaf, grass, paint, stripe, glass, flower, foam, palmBark, falls, flame, char, redRock
+    // Used only by the real-time renderer.
+    case shell, drift, weed, mossy }
 
 struct Vertex {
     var px, py, pz, nx, ny, nz: Float

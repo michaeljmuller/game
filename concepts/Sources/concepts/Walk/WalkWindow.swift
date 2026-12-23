@@ -4,7 +4,7 @@ import simd
 
 @MainActor private final class GameView: NSView {
     let r: WalkRenderer, walker: Walker, sound = Ambience(), metal = CAMetalLayer(), help = NSTextField(labelWithString: "Click to look around    W A S D  walk    Shift  run    Space  jump    F  full screen    1 2 3  sharpness    Esc  free the mouse")
-    var scale: Float, keys = Set<UInt16>(), captured = false, last = 0.0, start = 0.0, count = 0, since = 0.0, heard = 0, tickNo = 0, gaps: [Double] = []
+    var scale: Float, keys = Set<UInt16>(), captured = false, last = 0.0, start = 0.0, count = 0, since = 0.0, heard = 0, tickNo = 0, gaps: [Double] = [], worstGap = 0.0, log: FileHandle?
     init(_ r: WalkRenderer, _ w: Walker, _ scale: Float) {
         self.r = r; walker = w; self.scale = scale
         super.init(frame: .zero)
@@ -52,26 +52,35 @@ import simd
         }
     }
     @objc func tick(_ link: CADisplayLink) {
-        let now = link.timestamp; if start == 0 { start = now; last = now; since = now; sound.start() }
+        let now = link.timestamp; if start == 0 { start = now; last = now; since = now; sound.start(); openLog() }
         let gap = now - last, dt = Float(min(max(gap, 0.001), 0.05)); last = now; let T = Float(now - start)
-        if seconds > 0 && T > 2 { gaps.append(gap) }
+        worstGap = max(worstGap, gap); if seconds > 0 && T > 2 { gaps.append(gap) }
         func on(_ k: UInt16...) -> Float { k.contains { keys.contains($0) } ? 1 : 0 }
         walker.forward = on(13, 126) - on(1, 125); walker.side = on(2, 124) - on(0, 123)
         if seconds > 0 { walker.autopilot(dt) }
         walker.update(dt)
-        let cam = walker.camera(dt), k = pixelScale(), size = CGSize(width: (bounds.width * k).rounded(), height: (bounds.height * k).rounded())
+        let cam = walker.camera(dt); r.life?.update(dt, player: cam.eye)
+        let k = pixelScale(), size = CGSize(width: (bounds.width * k).rounded(), height: (bounds.height * k).rounded())
         if tickNo % 12 == 0 {
             sound.listen(at: V2(cam.eye.x, cam.eye.z), ground: r.ground)
         }
         if heard != walker.steps { heard = walker.steps; sound.step(wet: walker.wet) }
         tickNo += 1; count += 1
-        if now - since > 1 { window?.title = String(format: "Island   %.0f frames a second   %.1f ms   %.0f%% of %.0f x %.0f", Double(count) / (now - since), r.gpuMs, scale * 100, size.width, size.height); count = 0; since = now }
+        if now - since > 1 { window?.title = String(format: "Island   %.0f frames a second   %.1f ms   %.0f%% of %.0f x %.0f", Double(count) / (now - since), r.gpuMs, scale * 100, size.width, size.height); writeLog(cam, T, Double(count) / (now - since), size); count = 0; since = now }
         guard size.width > 64, size.height > 64, window?.occlusionState.contains(.visible) == true else { return }
         if metal.drawableSize != size { metal.drawableSize = size }
         r.resize(Int(size.width), Int(size.height), scale: scale)
         guard let d = metal.nextDrawable() else { return }
         r.draw(cam, time: T, into: d.texture, present: d, peak: Float(max(1, min(window?.screen?.maximumExtendedDynamicRangeColorComponentValue ?? 1, 6))))
         if seconds > 0 && T > Float(seconds) { finish(size) }
+    }
+    /// One line a second, so slow places can be found and drawn again later with: concepts walk replay
+    private func openLog() {
+        let dir = out.appendingPathComponent("logs"), f = DateFormatter(); f.dateFormat = "yyyy-MM-dd-HHmmss"; try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        let url = dir.appendingPathComponent("walk-\(f.string(from: Date())).csv"); FileManager.default.createFile(atPath: url.path, contents: Data((walkLogHeader + "\n").utf8)); log = try? FileHandle(forWritingTo: url); _ = try? log?.seekToEnd()
+    }
+    private func writeLog(_ c: Camera, _ T: Float, _ fps: Double, _ size: CGSize) {
+        try? log?.write(contentsOf: Data(String(format: "%.1f,%.1f,%.1f,%.1f,%.1f,%.2f,%.2f,%.2f,%.3f,%.3f,%.0f,%.0f,%.2f\n", T, fps, worstGap * 1000, r.gpuMs, r.worstMs, c.eye.x, c.eye.y, c.eye.z, c.yaw, c.pitch, size.width, size.height, scale).utf8)); worstGap = 0; r.worstMs = 0
     }
     private func finish(_ size: CGSize) {
         let g = gaps.sorted(), p = walker.pos

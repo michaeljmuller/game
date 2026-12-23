@@ -1,0 +1,309 @@
+import Foundation
+import simd
+
+/// Fills in the area you can walk: land shapes, thickets and glades, and what the sea leaves behind.
+enum Jungle {
+    // MARK: Land
+
+    /// A stream from the hills to the sea, crossing the old trail beyond the clearing.
+    static let streamPath = [V2(132, -146), V2(112, -158), V2(97, -153), V2(82, -165), V2(66, -163), V2(52, -178), V2(36, -176), V2(20, -187), V2(4, -184), V2(-12, -192), V2(-40, -194)]
+    /// A faint side path from the clearing to an old ring of stones.
+    static let sidePath = [V2(54, -121), V2(66, -112), V2(77, -114), V2(88, -103), V2(101, -101), V2(112, -92)]
+    static let ring = V2(114, -89), ringRadius: Float = 10
+    /// Set to the waterline when the land is shaped.
+    nonisolated(unsafe) private(set) static var tidePools = V2(0, 0)
+
+    /// Distance from a line of points, and how far along it, 0...1.
+    static func near(_ line: [V2], _ p: V2) -> (d: Float, t: Float) {
+        var best: (Float, Float) = (1e9, 0)
+        for k in 0..<(line.count - 1) {
+            let a = line[k], b = line[k + 1] - a, t = max(0, min(1, dot(p - a, b) / dot(b, b))), d = length(p - a - b * t)
+            if d < best.0 { best = (d, (Float(k) + t) / Float(line.count - 1)) }
+        }
+        return best
+    }
+    static func bend(_ p: V2) -> V2 { p + V2(noise(V3(p.x / 9, 1, p.y / 9)), noise(V3(p.x / 9, 6, p.y / 9))) * 2.6 }
+    static func stream(_ p: V2) -> (d: Float, t: Float) { let q = near(streamPath, bend(p)); return (q.d - 0.35 * noise(V3(p.x / 2.5, 3, p.y / 2.5)), q.t) }
+    static func side(_ p: V2) -> Float { min(near(sidePath, bend(p)).d, length(p - ring) - 4) }
+    /// Kept clear of trees: trail, clearing, side path, ring and stream.
+    static func open(_ p: V2) -> Float { min(Beach.open(p), min(near(sidePath, bend(p)).d - 0.6, min(length(p - ring) - ringRadius, stream(p).d - 0.6))) }
+
+    static func field(_ p: V2, _ size: Float, _ k: Float) -> Float { noise(V3(p.x / size, k, p.y / size)) + 0.45 * noise(V3(p.x / size * 2.3, k + 3, p.y / size * 2.3)) }
+    /// The most open natural glade within reach, for test pictures.
+    static func glade() -> V2 { var best = V2(0, 0), top: Float = -9; for x in stride(from: Float(30), to: 130, by: 3) { for z in stride(from: Float(-200), to: 40, by: 3) { let p = V2(x, z), f = field(p, 36, 40); if Beach.inland(p) > 45 && open(p) > 12 && f > top { top = f; best = p } } }; return best }
+
+    static func shape(_ land: Terrain) {
+        // The stream bed only ever goes downhill, so it cuts a gully through any rise.
+        let n = 240; var bed = [Float](repeating: 0, count: n + 1), low: Float = 1e9
+        for k in 0...n {
+            let g = Float(k) / Float(n) * Float(streamPath.count - 1), i = min(Int(g), streamPath.count - 2), p = streamPath[i] + (streamPath[i + 1] - streamPath[i]) * (g - Float(i))
+            low = min(low - 0.004, land.height(p) - 0.55); bed[k] = low
+        }
+        for _ in 0..<12 { for k in 1..<n { bed[k] = (bed[k - 1] + 2 * bed[k] + bed[k + 1]) / 4 } }
+        land.relief = { p, h in
+            let inland = Beach.inland(p); if inland < -12 { return h }
+            var y = h
+            let clear = smooth(2, 8, min(Beach.open(p), length(p - ring) - ringRadius + 3)), wild = smooth(26, 50, inland) * clear
+            // Hollows, humps and small ledges under the trees.
+            y += wild * (1.5 * fbm(V3(p.x / 21, 11, p.y / 21), 3) + 0.45 * smooth(0.05, 0.22, noise(V3(p.x / 13, 14, p.y / 13))))
+            // Low dunes behind the beach.
+            y += 0.62 * max(0, noise(V3(p.x / 8, 21, p.y / 11)) + 0.12) * smooth(8, 14, inland) * smooth(30, 20, inland) * smooth(1.5, 5, Beach.trail(p)) * smooth(3, 7, length(p))
+            let s = stream(p); if s.d < 14 {
+                let g = s.t * Float(n), i = min(Int(g), n - 1), b = mix(bed[i], bed[i + 1], g - Float(i))
+                let bank = b + 0.10 * smooth(0.5, 1.1, s.d) + 0.62 * powf(max(0, s.d - 0.9), 1.15)
+                y = min(y, max(bank, min(y, b)))
+            }
+            return y
+        }
+        // Above zero is stream, below zero is side path.
+        land.marks = { p in
+            let s = stream(p); if s.d < 2 { let w = smooth(1.35, 0.95, s.d) * smooth(-1, 1.5, Beach.inland(p)); if w > 0 { return w } }
+            return -0.9 * smooth(1.25, 0.5, side(p) + 0.35 * noise(V3(p.x / 1.7, 2, p.y / 1.7)))
+        }
+        var x: Float = -20; while Beach.inland(V2(x, -84)) < -1.5 { x += 0.25 }; tidePools = V2(x, -84)
+    }
+
+    // MARK: Small things
+
+    static func duneGrass(blades: Int, height: ClosedRange<Float>, spread: Float, droop: ClosedRange<Float>, dry: ClosedRange<Float>, heads: Int, seed: Int) -> Mesh {
+        var r = RNG(seed), m = Mesh()
+        for b in 0..<blades {
+            let a = r.next() * 6.28, q = r.next() * 6.28, rad = spread * r.next().squareRoot(), o = V3(cosf(q) * rad, -0.05, sinf(q) * rad), h = r.range(height.lowerBound, height.upperBound) * (1 - 0.35 * rad / max(spread, 0.01)), e = r.range(droop.lowerBound, droop.upperBound)
+            let d = V3(cosf(a), 0, sinf(a)), w = V3(-d.z, 0, d.x) * 0.0048, s = r.range(dry.lowerBound, dry.upperBound)
+            func at(_ t: Float) -> V3 { o + d * (e * h * t * t) + V3(0, h * (t - 0.42 * e * t * t * t), 0) }
+            for k in 0..<4 { let t0 = Float(k) / 4, t1 = Float(k + 1) / 4, w0 = w * (1 - t0 * 0.9), w1 = w * (1 - t1); m.quad(at(t0) - w0, at(t0) + w0, at(t1) + w1, at(t1) - w1, .grass, s) }
+            if b < heads { for _ in 0..<16 { let t = r.range(0.80, 1.0), c = at(t), v = V3(r.range(-1, 1), r.range(0, 1), r.range(-1, 1)) * 0.028; m.tri(c, c + v + w, c + v * 1.6, .grass, 1) } }
+        }
+        return m
+    }
+    /// Low plant that creeps over the sand, with round leaves and a few bright flowers.
+    static func creeper(seed: Int) -> Mesh {
+        var r = RNG(seed), m = Mesh()
+        for k in 0..<9 {
+            let a = Float(k) * 0.7 + r.range(-0.3, 0.3), L = r.range(0.7, 1.9), bend = r.range(-0.9, 0.9)
+            func at(_ t: Float) -> V3 { let b = a + bend * t; return V3(cosf(b), 0, sinf(b)) * (L * t) + V3(0, 0.035 + 0.02 * sinf(t * 17), 0) }
+            m.tube((0...8).map { at(Float($0) / 8) }, (0...8).map { _ in 0.006 }, 4, .grass, 0.9)
+            for j in 1..<Int(L * 15) {
+                let t = Float(j) / (L * 15), p = at(t), q = r.next() * 6.28, d = normalize(V3(cosf(q), r.range(0.25, 0.8), sinf(q))), w = normalize(cross(d, V3(0, 1, 0))), R = r.range(0.035, 0.06), c = p + d * (R + 0.03), s = r.range(0.2, 0.8)
+                for i in 0..<6 { let x = Float(i) * 1.047, y = x + 1.047; m.tri(c, c + (d * cosf(x) + w * sinf(x)) * R, c + (d * cosf(y) + w * sinf(y)) * R, .leaf, s) }
+                if r.next() < 0.05 { let f = p + V3(0, 0.075, 0); for i in 0..<5 { let x = Float(i) * 1.257; m.tri(f, f + V3(cosf(x), 0.5, sinf(x)) * 0.04, f + V3(cosf(x + 1.2), 0.5, sinf(x + 1.2)) * 0.04, .flower, 0.1) } }
+            }
+        }
+        return m
+    }
+    static func spiralShell(_ m: inout Mesh, _ at: V3, _ size: Float, _ a: Float, _ s: Float) {
+        let d = V3(cosf(a), 0.12, sinf(a)), w = V3(-sinf(a), 0, cosf(a)), up = cross(w, d) * -1
+        m.surface(14, 20, .shell, s) { u, v in let x = v * 1.0, R = 0.36 * (1 - v) * (1 + 0.16 * abs(sinf(v * 17))) * size, b = u * 6.283; return at + d * (x * size) + (w * cosf(b) + up * sinf(b)) * R + V3(0, 0.22 * size, 0) }
+    }
+    static func fanShell(_ m: inout Mesh, _ at: V3, _ size: Float, _ a: Float, _ s: Float) {
+        let d = V3(cosf(a), 0, sinf(a)), w = V3(-sinf(a), 0, cosf(a))
+        m.surface(28, 7, .shell, s) { u, v in let b = (u - 0.5) * 2.5, R = v * size * (1 + 0.05 * cosf(u * 88)), rib = 0.035 * size * cosf(u * 88) * v; return at + d * (cosf(b) * R) + w * (sinf(b) * R) + V3(0, size * 0.42 * sinf(.pi * min(1, 0.12 + v * 0.80)) * cosf(b * 0.55) + rib, 0) }
+    }
+    /// A scatter of shells, broken bits and pebbles about a metre across.
+    static func shells(count: Int, seed: Int) -> Mesh {
+        var r = RNG(seed), m = Mesh()
+        for k in 0..<count {
+            let q = r.next() * 6.28, R = 0.75 * r.next().squareRoot(), p = V3(cosf(q) * R, 0.0, sinf(q) * R * 0.55), s = r.next(), a = r.next() * 6.28
+            switch k % 5 {
+            case 0: fanShell(&m, p, r.range(0.022, 0.05), a, s)
+            case 1: spiralShell(&m, p, r.range(0.03, 0.075), a, s)
+            default: let z = r.range(0.010, 0.034), f = V3(r.range(0.7, 1.3), r.range(0.4, 0.7), r.range(0.7, 1.2)); m.surface(8, 5, k % 5 == 2 ? .shell : .rock, s) { u, v in p + V3(cosf(u * 6.283) * sinf(v * .pi), cosf(v * .pi), sinf(u * 6.283) * sinf(v * .pi)) * f * z + V3(0, z * 0.3, 0) }
+            }
+        }
+        return m
+    }
+    /// Weathered silver branch or trunk, washed up by the sea.
+    static func driftwood(length L: Float, radius R: Float, arms: Int, seed: Int) -> Mesh {
+        var r = RNG(seed), m = Mesh(); let off = r.next() * 50
+        func limb(_ a: V3, _ d: V3, _ L: Float, _ R: Float, _ n: Int) {
+            let bow = V3(r.range(-0.2, 0.2), r.range(0, 0.14), r.range(-0.2, 0.2)) * L, w = normalize(cross(d, V3(0.1, 1, 0))), up = cross(w, d)
+            func c(_ t: Float) -> V3 { a + d * (L * t) + bow * sinf(t * 3.14) + V3(0, 0.06 * L * noise(V3(t * 3, off, 1)), 0) }
+            m.surface(18, 40, .drift, r.next()) { u, v in let b = u * 6.283, k = R * (1.05 - 0.72 * v) * (1 + 0.20 * noise(V3(cosf(b) * 1.6, sinf(b) * 1.6, v * L * 1.4 + off)) + 0.05 * cosf(b * 7)) * (v > 0.985 ? 0.05 : v < 0.01 ? 0.4 : 1); return c(v) + (w * cosf(b) + up * sinf(b)) * k }
+            for _ in 0..<n { let t = r.range(0.25, 0.85), q = r.next() * 6.28; limb(c(t), normalize(d * 0.6 + w * cosf(q) + up * abs(sinf(q))), L * r.range(0.18, 0.4), R * 0.45, 0) }
+        }
+        limb(V3(-L / 2, R * 0.55, 0), V3(1, 0, 0), L, R, arms); return m
+    }
+    static func seaweed(seed: Int) -> Mesh {
+        var r = RNG(seed), m = Mesh()
+        for _ in 0..<46 {
+            let a = r.next() * 6.28, q = r.next() * 6.28, R = 0.6 * r.next(), o = V3(cosf(q) * R * 1.5, 0.012, sinf(q) * R * 0.45), L = r.range(0.12, 0.42), s = r.next(), k = r.range(3, 9), w0 = r.range(0.006, 0.016)
+            m.surface(2, 9, .weed, s) { u, v in let b = a + 0.8 * sinf(v * k); return o + V3(cosf(b), 0, sinf(b)) * (L * v) + V3(-sinf(b), 0, cosf(b)) * ((u - 0.5) * 2 * w0 * (1.1 - v)) + V3(0, 0.022 * abs(sinf(v * 7 + q)), 0) }
+        }
+        return m
+    }
+    static func starfish(seed: Int) -> Mesh {
+        var m = Mesh(), r = RNG(seed); let s = r.range(0.40, 0.75)
+        m.surface(60, 8, .shell, s) { u, v in let b = u * 6.283, arm = 0.34 + 0.66 * powf(abs(cosf(b * 2.5)), 1.7), R = 0.13 * arm * v; return V3(cosf(b) * R, 0.035 * (1 - v * v) + 0.004, sinf(b) * R) }
+        return m
+    }
+    /// Fallen trunk going back to earth: moss, shelf fungus and seedlings.
+    static func fallenLog(length L: Float, radius R: Float, seed: Int) -> Mesh {
+        var r = RNG(seed), m = Mesh(); let off = r.next() * 60
+        m.surface(30, 60, .mossy, 0.4) { u, v in
+            let b = u * 6.283, x = (v - 0.5) * L, k = R * (1 - 0.22 * v) * (1 + 0.26 * noise(V3(cosf(b) * 1.5, sinf(b) * 1.5, x * 0.9 + off)) + 0.05 * cosf(b * 9)) * (v < 0.012 || v > 0.988 ? 0.72 : 1)
+            return V3(x, R * 0.55 + sinf(b) * k + 0.16 * sinf(x * 0.7 + off), cosf(b) * k + 0.34 * sinf(x * 0.42 + off))
+        }
+        for e: Float in [-1, 1] { let x = e * L * 0.488; m.surface(20, 3, .bark, 0.9) { u, v in V3(x, R * 0.55 + 0.16 * sinf(x * 0.7 + off) + sinf(u * 6.283) * R * 0.72 * v, 0.34 * sinf(x * 0.42 + off) + cosf(u * 6.283) * R * 0.72 * v) } }
+        for _ in 0..<4 { let x = r.range(-0.4, 0.4) * L, a = r.range(0.2, 2.9), d = V3(r.range(0.1, 0.7), sinf(a), cosf(a)), o = V3(x, R * 0.55, 0.34 * sinf(x * 0.42 + off)); m.tube([o, o + d * R * 1.5, o + d * R * r.range(2.0, 3.6)], [R * 0.26, R * 0.20, R * 0.10], 8, .mossy, 0.5, caps: true) }
+        for _ in 0..<14 { let x = r.range(-0.45, 0.45) * L, g: Float = r.next() < 0.5 ? 1 : -1, y = R * r.range(0.5, 1.0), w = r.range(0.05, 0.13)
+            m.surface(10, 2, .shell, 0.95) { u, v in let b = (u - 0.5) * 3.14; return V3(x + sinf(b) * w * v, y - 0.012 * v, g * (R * 0.86 + cosf(b) * w * v)) } }
+        for _ in 0..<22 { let x = r.range(-0.47, 0.47) * L, a = r.next() * 6.28, o = V3(x, R * 1.5, r.range(-0.4, 0.4) * R), h = r.range(0.08, 0.3), d = V3(cosf(a), 1.2, sinf(a)) * h, w = V3(-sinf(a), 0, cosf(a)) * h * 0.22, s = r.next(); m.tri(o, o + d * 0.55 + w, o + d, .leaf, s); m.tri(o, o + d, o + d * 0.55 - w, .leaf, s) }
+        return m
+    }
+    /// Clump of very large heart-shaped leaves on arching stalks.
+    static func heartLeaves(height H: Float, count: Int, seed: Int, fine: Bool) -> Mesh {
+        var r = RNG(seed), m = Mesh()
+        for k in 0..<count {
+            let a = Float(k) * 2.4 + r.range(-0.4, 0.4), out = V3(cosf(a), 0, sinf(a)), w = V3(-out.z, 0, out.x), h = H * r.range(0.45, 1.05), far = H * r.range(0.25, 0.65), S = H * r.range(0.26, 0.42), s = r.range(0.15, 0.9)
+            let top = out * far + V3(0, h, 0); m.tube([V3(0, -0.05, 0), out * (far * 0.35) + V3(0, h * 0.62, 0), top], [0.028 * H, 0.020 * H, 0.012 * H], fine ? 6 : 3, .palmLeaf, 0.8)
+            let d = normalize(out + V3(0, -0.75, 0)), up = normalize(cross(w, d)) * (cross(w, d).y < 0 ? -1 : 1)
+            m.surface(fine ? 16 : 4, fine ? 14 : 4, .palmLeaf, s) { u, v in
+                let g = u * 2 - 1, wide = powf(sinf(.pi * min(1, powf(v, 0.62) * 0.97 + 0.03)), 0.75), lobe = v < 0.3 ? -0.30 * abs(g) * (1 - v / 0.3) : 0
+                return top + d * (S * (v * 1.5 - 0.25 + lobe)) + w * (S * 0.62 * wide * g) + up * (S * (0.16 * abs(g) - 0.18 * v * v + 0.012 * cosf(g * 22) * (1 - v)))
+            }
+        }
+        return m
+    }
+
+    // MARK: Planting
+
+    static func grow(_ old: BeachWorld) -> BeachWorld {
+        let land = old.land; var world = old; world.meshes = Array(old.meshes[0..<3]); world.place = Array(old.place[0..<3]); world.groups = [:]
+        func add(_ name: String, _ k: [ObjectKind]) -> Int {
+            let first = world.meshes.count; for (i, x) in k.enumerated() { world.kinds[first + i] = x; world.meshes.append(x.lods[0]) }
+            world.groups[name] = first..<world.meshes.count; return first
+        }
+        func one(_ m: Mesh, _ end: Float, solid: Bool = false) -> ObjectKind { ObjectKind(lods: [m], ends: [end], solid: solid) }
+
+        // Making many plants takes a while, so every core helps.
+        let T: [Float] = [17, 46, 98, 9000]
+        let trees: [Species] = [
+            Species(height: 15, seed: 60), Species(height: 18, spread: 0.9, seed: 61), Species(height: 16, spread: 1.2, clump: 0.13, seed: 64),
+            Species(height: 13, trunk: 0.017, bare: 0.50, spread: 1.7, rise: 0.12...0.5, clump: 0.10, pale: 0.12, seed: 62),                                   // flat and wide
+            Species(height: 22, trunk: 0.013, bare: 0.56, spread: 0.65, rise: 0.5...1.2, leaves: 24_000, leaf: 0.40, clump: 0.085, seed: 63),                   // tall and thin
+            Species(height: 9, trunk: 0.016, bare: 0.34, spread: 1.0, leaves: 27_000, leaf: 0.30, clump: 0.12, stems: 3, seed: 65),                             // several trunks
+            Species(height: 14, trunk: 0.015, bare: 0.45, spread: 1.2, rise: 0.1...0.7, leaves: 42_000, leaf: 0.24, slim: 0.16, clump: 0.11, pale: 0.25, lean: 0.38, seed: 66),   // leaning, fine pale leaves
+            Species(height: 12, trunk: 0.016, spread: 1.1, leaves: 26_000, leaf: 0.34, slim: 0.34, clump: 0.12, flowers: 0.13, seed: 67),                       // in flower
+            Species(height: 30, trunk: 0.034, bare: 0.50, spread: 1.35, rise: 0.15...0.7, forks: 5, leaves: 52_000, leaf: 0.46, clump: 0.072, buttress: 2.6, vines: 26, seed: 68), // giant
+        ]
+        let small: [Species] = [
+            Species(height: 5.5, trunk: 0.011, bare: 0.42, spread: 0.8, depth: 2, leaves: 3_200, leaf: 0.30, clump: 0.14, seed: 90),                            // sapling
+            Species(height: 2.6, trunk: 0.013, bare: 0.20, spread: 1.4, leaves: 9_500, leaf: 0.165, clump: 0.15, seed: 91),
+            Species(height: 2.2, trunk: 0.012, bare: 0.16, spread: 1.3, leaves: 9_000, leaf: 0.15, slim: 0.36, clump: 0.17, flowers: 0.05, seed: 92),
+            Species(height: 1.6, trunk: 0.012, bare: 0.12, spread: 1.6, rise: 0.2...0.8, leaves: 9_000, leaf: 0.11, clump: 0.20, pale: 0.2, seed: 93),
+            Species(height: 3.2, trunk: 0.012, bare: 0.22, spread: 0.9, rise: 0.5...1.2, leaves: 8_000, leaf: 0.27, slim: 0.17, clump: 0.13, stems: 2, seed: 94),
+        ]
+        var made = [ObjectKind?](repeating: nil, count: trees.count + small.count)
+        made.withUnsafeMutableBufferPointer { b in nonisolated(unsafe) let b = b
+            DispatchQueue.concurrentPerform(iterations: b.count) { i in
+                b[i] = i < trees.count ? trees[i].kind(i == 8 ? [30, 75, 150, 9000] : T, card: true) : small[i - trees.count].kind(i == trees.count ? [16, 38, 170] : [12, 30, 150], card: false, solid: i == trees.count)
+            }
+        }
+        let vineOf = [0, 1, 2, 3, 5], vines = add("vines", vineOf.map { trees[$0].vineKind() })
+        let tree = add("trees", made[0..<trees.count].map { $0! }), shrub = add("shrubs", made[trees.count...].map { $0! })
+        let palmAt = old.groups["palms"]!, palms = add("palms", palmAt.map { ObjectKind(lods: [old.meshes[$0]], ends: [140, 9000], card: true, trunk: 0.24, canopy: 1.5) })
+        let rocks = add("rocks", (0..<5).map { ObjectKind(lods: [boulder(seed: 30 + $0), boulder(seed: 30 + $0, detail: 26)], ends: [14, 420], solid: true) })
+        let plane = add("plane", old.groups["plane"]!.map { one(old.meshes[$0], 2500, solid: true) })
+        let stones = add("stones", old.groups["stones"]!.map { one(old.meshes[$0], 900, solid: true) } + [stonePost(height: 2.2, seed: 15), stonePost(height: 2.9, seed: 16), stonePost(height: 1.5, seed: 17)].map { one($0, 400, solid: true) })
+        let ferns = add("ferns", old.groups["ferns"]!.map { one(old.meshes[$0], 85) } + [lushFern(size: 0.9, trunk: 0, count: 17, seed: 1), lushFern(size: 0.6, trunk: 0, count: 13, seed: 3)].map { one($0, 45) })
+        let treeFerns = add("tree ferns", [lushFern(size: 2.0, trunk: 3.0, count: 17, seed: 4), lushFern(size: 1.7, trunk: 1.7, count: 15, seed: 5)].map { ObjectKind(lods: [$0], ends: [75], trunk: 0.12) })
+        let big = add("big leaves", [(1.7, 9, 6), (1.1, 7, 7), (2.5, 11, 8)].map { h, n, s in ObjectKind(lods: [heartLeaves(height: h, count: n, seed: s, fine: true), heartLeaves(height: h, count: n, seed: s, fine: false)], ends: [14, 95]) } + [one(paddlePlant(height: 2.9, seed: 8, flowers: false), 70), one(paddlePlant(height: 1.7, seed: 7, flowers: true), 60)])
+        let grass = add("grass", [
+            duneGrass(blades: 120, height: 0.35...0.95, spread: 0.22, droop: 0.2...0.7, dry: 0.0...0.9, heads: 0, seed: 120), duneGrass(blades: 170, height: 0.6...1.35, spread: 0.30, droop: 0.4...1.0, dry: 0.2...0.8, heads: 14, seed: 121),
+            duneGrass(blades: 46, height: 0.15...0.5, spread: 0.13, droop: 0.2...0.9, dry: 0.0...0.5, heads: 0, seed: 122), duneGrass(blades: 70, height: 0.3...0.8, spread: 0.18, droop: 0.6...1.3, dry: 0.75...1.0, heads: 4, seed: 123),
+            duneGrass(blades: 90, height: 0.10...0.30, spread: 0.42, droop: 0.3...1.1, dry: 0.0...0.45, heads: 0, seed: 124), duneGrass(blades: 28, height: 0.7...1.5, spread: 0.10, droop: 0.15...0.5, dry: 0.4...1.0, heads: 9, seed: 125)].map { one($0, 95) })
+        let creepers = add("creepers", (0..<3).map { one(creeper(seed: 130 + $0), 80) })
+        let shell = add("shells", (0..<4).map { one(shells(count: [26, 14, 40, 9][$0], seed: 140 + $0), 26) })
+        let drift = add("driftwood", [(3.6, 0.17, 4, 1), (2.1, 0.09, 3, 2), (1.0, 0.035, 2, 3), (5.2, 0.27, 3, 4), (0.6, 0.02, 1, 5)].map { L, R, n, s in one(driftwood(length: L, radius: R, arms: n, seed: 150 + s), L > 2 ? 260 : 60, solid: R > 0.2) })
+        let weed = add("seaweed", (0..<3).map { one(seaweed(seed: 160 + $0), 45) }), star = add("starfish", (0..<3).map { one(starfish(seed: 170 + $0), 30) })
+        let logs = add("logs", [(7, 0.42, 1), (4.2, 0.30, 2), (10, 0.62, 3)].map { L, R, s in one(fallenLog(length: L, radius: R, seed: 180 + s), 130, solid: true) })
+
+        var r = RNG(4242)
+        func put(_ mesh: Int, _ p: V2, _ s: Float = 1, sink: Float = 0.05, angle: Float? = nil) { world.place.append(Placement(mesh: mesh, pos: V3(p.x, land.ground(p) - sink, p.y), angle: angle ?? r.next() * 6.28, scale: s, shade: r.next())) }
+        func pick(_ first: Int, _ n: Int) -> Int { first + min(n - 1, Int(r.next() * Float(n))) }
+        let field = Jungle.field
+
+        // Keep the wreck, palms, posts and arch where they were, and thin the forest into groves and glades.
+        for p in old.place.dropFirst(3) {
+            let q = V2(p.pos.x, p.pos.z); var n = p
+            func inside(_ g: String) -> Int? { old.groups[g]!.contains(p.mesh) ? p.mesh - old.groups[g]!.lowerBound : nil }
+            if let k = inside("plane") { n.mesh = plane + k; world.place.append(n) }
+            else if let k = inside("stones") { n.mesh = stones + k; world.place.append(n) }
+            else if let k = inside("palms") { if stream(q).d > 2 { n.mesh = palms + k; world.place.append(n) } }
+            else if let k = inside("rocks") { n.mesh = rocks + k; world.place.append(n) }
+            else if let k = inside("ferns") { if open(q) > 0.8 { n.mesh = ferns + k; world.place.append(n) } }
+            else if inside("trees") != nil {
+                let walk = q.x > -330 && q.x < 330 && q.y > -470, wood = field(q, 36, 40), kind = field(q, 24, 50), x = r.next()
+                if walk {
+                    if open(q) < 3.2 || q.y > -240 && stream(q).d < 2.5 { continue }
+                    let glade = smooth(0.10, 0.27, wood), dense = smooth(0.0, -0.45, wood)
+                    if x > mix(mix(0.21, 0.40, dense), 0.02, glade) { continue }
+                }
+                let y = r.next(), s: Int
+                // Neighbours tend to be of the same sort.
+                if y < 0.45 { s = kind > 0.35 ? 3 : kind > 0.1 ? 6 : kind > -0.1 ? 0 : kind > -0.35 ? 4 : 5 } else { s = [0, 1, 2, 3, 4, 5, 6, 7][min(7, Int(r.next() * 8))] }
+                n.mesh = tree + s; n.scale = walk ? 0.80 + 0.55 * powf(r.next(), 1.3) : p.scale
+                world.place.append(n)
+                // Vines favour the thick, shady parts, and the edges of the trail where you will meet them.
+                if walk, let v = vineOf.firstIndex(of: s), length(q - V2(60, -110)) < 230, r.next() < 0.16 + 0.30 * smooth(0.1, -0.4, wood) + 0.35 * smooth(9, 4, open(q)) { n.mesh = vines + v; world.place.append(n) }
+            }
+        }
+        // A few giants, spaced well apart, that you can spot from the beach and walk to.
+        var giants: [V2] = []
+        for _ in 0..<4_000 { let p = V2(r.range(10, 320), r.range(-440, 20)); if Beach.inland(p) > 48 && open(p) > 5 && !giants.contains(where: { length($0 - p) < 46 }) { giants.append(p) } }
+        world.place.removeAll { p in (tree..<tree + 8).contains(p.mesh) && giants.contains { length($0 - V2(p.pos.x, p.pos.z)) < 5.5 } }
+        for g in giants { put(tree + 8, g, r.range(0.8, 1.15), sink: 0.4) }
+
+        // Forest floor. Open sun, deep shade and wet banks each have their own plants.
+        for _ in 0..<150_000 {
+            let p = V2(r.range(-60, 150), r.range(-228, 68)), inland = Beach.inland(p); guard inland > 25 else { continue }
+            let o = open(p), x = r.next(), y = r.next(), wood = field(p, 36, 40), patch = field(p, 7, 60), sort = field(p, 11, 70), wet = smooth(9, 1.5, stream(p).d), sun = max(smooth(0.08, 0.25, wood), smooth(4, 0, Beach.open(p)))
+            guard Beach.trail(p) > 1.25 + 0.3 * patch, side(p) > 0.75, stream(p).d > 1.15, length(p - V2(24, -79)) > 6 else { continue }
+            if x < 0.030 && o > 1.6 && patch > 0.05 - 0.2 * wet { put(y < 0.4 ? pick(ferns, 5) : y < 0.8 ? pick(big, 3) : pick(big + 3, 2), p, r.range(0.55, 1.25)) }
+            else if x < 0.055 + 0.05 * wet && patch > -0.1 { put(pick(ferns, 5), p, r.range(0.6, 1.4)) }
+            else if x < 0.075 && o > 2 && sort > 0.12 { put(shrub + 1 + min(3, Int((sort - 0.12) * 9)), p, r.range(0.35, 1.25)) }
+            else if x < 0.082 && o > 2.4 { put(shrub, p, r.range(0.35, 1.2)) }
+            else if x < 0.0835 + 0.006 * wet && o > 2.4 { put(pick(treeFerns, 2), p, r.range(0.75, 1.35), sink: 0.1) }
+            else if x < 0.0850 && o > 3.2 { put(pick(logs, 3), p, r.range(0.6, 1.1), sink: 0.14) }
+            else if x < 0.089 + 0.02 * wet { let s = 0.10 + 1.0 * powf(r.next(), 5); if o > s + 0.6 || s < 0.3 { put(pick(rocks, 5), p, s, sink: s * 0.28) } }
+            else if x < 0.0925 && patch > 0 { put(pick(creepers, 3), p, r.range(0.8, 1.7), sink: 0) }
+            else if x < 0.0925 + 0.34 * sun * smooth(-0.35, 0.3, patch) { put(sort > 0 ? grass + 4 : pick(grass, 3), p, r.range(0.5, 1.05)) }
+        }
+        // Stones along the stream, and stepping stones where the trail crosses it.
+        for _ in 0..<5_000 { let p = V2(r.range(-34, 134), r.range(-200, -140)), d = stream(p).d; if d > 0.35 && d < 1.7 && r.next() < 0.35 { let s = 0.05 + 0.32 * powf(r.next(), 3); put(pick(rocks, 5), p, s, sink: s * 0.3) } }
+        // The old ring: some stones stand, some have fallen.
+        for k in 0..<9 where k != 6 { let a = Float(k) * 0.698 + 0.3; put(stones + 3 + k % 3, ring + V2(cosf(a), sinf(a)) * 6.2, r.range(0.9, 1.25), sink: k % 4 == 1 ? 1.5 : 0.35) }
+
+        // MARK: Beach and dunes
+        for _ in 0..<170_000 {
+            let p = V2(r.range(-90, 110), r.range(-228, 68)), d = Beach.inland(p), x = r.next(), y = r.next(); guard d > 9, d < 31, Beach.trail(p) > 1.7, length(p) > 3.5, stream(p).d > 1.6 else { continue }
+            // Grass gathers on the dune tops, in families of one sort.
+            let dune = noise(V3(p.x / 8, 21, p.y / 11)), patch = field(p, 5.5, 80) + 0.9 * dune, sort = field(p, 13, 90)
+            if patch > 0.02 && x < 0.62 * smooth(0.02, 0.55, patch) { put(y < 0.65 ? grass + (sort > 0.2 ? 1 : sort > -0.05 ? 0 : sort > -0.3 ? 3 : 5) : pick(grass, 6), p, r.range(0.45, 1.25)) }
+            else if x < 0.004 { put(grass + 2, p, r.range(0.5, 1.1)) }
+            else if x < 0.016 && field(p, 9, 100) > 0.30 && d > 11 { put(pick(creepers, 3), p, r.range(0.7, 1.3), sink: 0.0) }
+            else if x < 0.017 && d > 19 { put(shrub + 3, p, r.range(0.3, 0.9)) }
+        }
+        for _ in 0..<60_000 {
+            let p = V2(r.range(-90, 60), r.range(-228, 68)), d = Beach.inland(p); guard d > 0.6, d < 15, length(p) > 1.6, stream(p).d > 1.4 else { continue }
+            // The last high tide drew a wandering line. Heavier things ride a little higher.
+            let line = d - 6.4 - 1.5 * noise(V3(p.y / 11, 5, 0)) - 0.5 * noise(V3(p.y / 2.7, 8, 0)), x = r.next(), thick = field(p, 8, 110), far = length(p - V2(1.8, -15.5)) > 3
+            if abs(line) < 0.55 && x < 0.20 * smooth(-0.4, 0.4, thick) { put(pick(weed, 3), p, r.range(0.6, 1.3), sink: 0.0) }
+            else if abs(line) < 0.8 && x < 0.30 { put(pick(shell, 4), p, r.range(0.8, 1.25), sink: 0.004) }
+            else if x > 0.990 && line < 0 { put(shell + 3, p, r.range(0.8, 1.3), sink: 0.004) }
+            else if abs(line - 0.8) < 1.0 && x > 0.962 && far { put(r.next() < 0.5 ? drift + 2 : drift + 4, p, r.range(0.7, 1.3), sink: 0.01) }
+            else if abs(line - 2.2) < 1.5 && x > 0.9935 && far { put(pick(drift, 2), p, r.range(0.7, 1.15), sink: 0.03) }
+        }
+        put(drift + 3, V2(8.0, -33), 1.0, sink: 0.07, angle: 0.9); put(drift, V2(4.6, -9.5), 0.9, sink: 0.04, angle: 2.3)
+        // Rocks at the waterline, holding still pools with starfish.
+        let t = tidePools
+        for k in 0..<34 {
+            let a = r.next() * 6.28, R = k < 16 ? r.range(2.3, 3.5) : r.range(3.3, 6.2), p = t + V2(cosf(a) * R, sinf(a) * R * 1.35), s = k < 16 ? r.range(0.45, 0.95) : r.range(0.15, 0.7)
+            put(pick(rocks, 5), p, s, sink: s * 0.22)
+        }
+        for _ in 0..<16 { let a = r.next() * 6.28, R = r.range(0.4, 2.2); put(pick(star, 3), t + V2(cosf(a) * R, sinf(a) * R * 1.3), r.range(0.7, 1.4), sink: 0) }
+        for (x, z, s) in [(13, -34, 0.9), (14.6, -35.2, 0.5), (-1, -112, 1.5), (1.6, -113.5, 0.7), (16, 22, 1.2)] as [(Float, Float, Float)] { put(pick(rocks, 5), V2(x, z), s, sink: s * 0.28) }
+        print("  \(world.place.count) objects of \(world.kinds.count) sorts, \(giants.count) giant trees")
+        return world
+    }
+}

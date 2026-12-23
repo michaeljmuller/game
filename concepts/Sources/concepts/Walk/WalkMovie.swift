@@ -23,7 +23,7 @@ func walkMovie(_ r: WalkRenderer, world: BeachWorld, scale: Float, to url: URL) 
     var px = [Float16](repeating: 0, count: W * H * 4), heard = 0
     for k in 0..<(length * fps) {
         if k > 90 { walker.autopilot(dt); walker.run = false; if walker.leg < 5 { walker.run = true } }      // a moment to take in the view
-        walker.update(dt); let cam = walker.camera(dt)
+        walker.update(dt); let cam = walker.camera(dt); r.life?.update(dt, player: cam.eye)
         r.draw(cam, time: Float(k) * dt, into: target)
         target.getBytes(&px, bytesPerRow: W * 8, from: MTLRegionMake2D(0, 0, W, H), mipmapLevel: 0)
         ready(video); var pb: CVPixelBuffer?; CVPixelBufferPoolCreatePixelBuffer(nil, pixels.pixelBufferPool!, &pb); let b = pb!

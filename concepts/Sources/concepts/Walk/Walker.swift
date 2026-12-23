@@ -6,17 +6,16 @@ final class Walker {
     var pos: V3, vel = V3.zero, yaw: Float = -0.06, pitch: Float = 0.05
     var forward: Float = 0, side: Float = 0, run = false, jump = false
     private(set) var onGround = true, wet = false, stride: Float = 0, steps = 0
-    private let ground: (V2) -> Float
+    private let ground: (V2) -> Float, inStream: (V2) -> Bool
     private var trunks: [SIMD2<Int32>: [V3]] = [:], solid = Set<SIMD2<Int32>>()
     private static let eyeHeight: Float = 1.7, body: Float = 0.32, fine: Float = 0.2
 
     init(world: BeachWorld, ground: @escaping (V2) -> Float) {
-        self.ground = ground; pos = V3(0, ground(V2(0, 0)), 0)
-        let trees = world.groups["trees"]!, palms = world.groups["palms"]!, blocks = ["stones", "plane", "rocks"].map { world.groups[$0]! }
+        self.ground = ground; inStream = { (world.land.marks?($0) ?? 0) > 0.5 }; pos = V3(0, ground(V2(0, 0)), 0)
         for p in world.place {
-            if trees.contains(p.mesh) || palms.contains(p.mesh) {
-                trunks[Self.key(V2(p.pos.x, p.pos.z), 8), default: []].append(V3(p.pos.x, p.pos.z, (palms.contains(p.mesh) ? 0.24 : 0.32) * p.scale))
-            } else if blocks.contains(where: { $0.contains(p.mesh) }) {
+            guard let kind = world.kinds[p.mesh] else { continue }
+            if kind.trunk > 0 { trunks[Self.key(V2(p.pos.x, p.pos.z), 8), default: []].append(V3(p.pos.x, p.pos.z, kind.trunk * p.scale)) }
+            if kind.solid {
                 // Mark every small square that a solid object fills between knee and head height.
                 let m = world.meshes[p.mesh], c = cosf(p.angle), s = sinf(p.angle)
                 let w = m.v.map { v -> V3 in V3(v.p.x * c + v.p.z * s, v.p.y, -v.p.x * s + v.p.z * c) * p.scale + p.pos }
@@ -30,6 +29,8 @@ final class Walker {
             }
         }
     }
+    /// Steps a second. Running mostly lengthens the stride, so the pace rises only a little.
+    static func pace(_ speed: Float) -> Float { speed < 3 ? 1.3 + 0.6 * speed / 3 : min(2.75, 1.9 + 0.24 * (speed - 3)) }
     private static func key(_ p: V2, _ s: Float) -> SIMD2<Int32> { SIMD2(Int32(floorf(p.x / s)), Int32(floorf(p.y / s))) }
     func blocked(_ p: V2) -> Bool {
         let k = Self.key(p, 8)
@@ -41,7 +42,7 @@ final class Walker {
     private func floorAt(_ p: V2) -> Float { max(ground(p), -1.15) }
 
     func update(_ dt: Float) {
-        let p = V2(pos.x, pos.z), here = ground(p); wet = here < 0.02
+        let p = V2(pos.x, pos.z), here = ground(p); wet = here < 0.02 || inStream(p)
         var want = V2(sinf(yaw), -cosf(yaw)) * forward + V2(cosf(yaw), sinf(yaw)) * side
         if length(want) > 1 { want = normalize(want) }
         want *= (run ? 6.5 : 3.0) * (here < -0.4 ? 0.55 : 1)
@@ -59,7 +60,7 @@ final class Walker {
         if jump && onGround && here > -0.9 { vel.y = 4.6; onGround = false }; jump = false
         if onGround && pos.y - f < 0.35 { pos.y = f; vel.y = 0 }
         else { onGround = false; vel.y -= 12.5 * dt; pos.y += vel.y * dt; if pos.y <= f { pos.y = f; vel.y = 0; onGround = true; steps += 1 } }
-        let speed = length(V2(vel.x, vel.z)); if onGround { let old = stride; stride += speed * dt / (run ? 1.25 : 0.80); if floorf(old) != floorf(stride) { steps += 1 } }
+        let speed = length(V2(vel.x, vel.z)); if onGround && speed > 0.3 { let old = stride; stride += dt * Self.pace(speed); if floorf(old) != floorf(stride) { steps += 1 } }
     }
     private(set) var leg = 0
     static let trail = [V2(3, -20), V2(10, -50), V2(20, -78), V2(27, -92), V2(36, -118)]

@@ -345,3 +345,18 @@ Raft and Valheim: gathering, building and exploring. Lost: a beautiful place tha
 something. The Vanishing of Ethan Carter: quiet, realistic, overgrown places, though in
 vivid color. Steve Troughton-Smith's experiments: small games in Swift with no engine, with
 generated assets, scripted testing and detail at a distance.
+
+Living things
+- Fish, seabirds, bright forest birds, shorebirds, crabs, butterflies and dragonflies. They
+  belong to their own places and react to you: fish scatter, crabs dig in, shorebirds fly off.
+- Vines climb trunks, hang from branches and loop between limbs. They are separate objects
+  from the trees, so they can be gathered as a resource.
+- The tide line holds shells, seaweed and driftwood, which can be the first things gathered.
+
+Lessons from the first walk
+- Nothing may visibly change size or pop as you approach. Detail levels keep one outline and
+  fade into each other.
+- Distant water must be calm. Detail too small for a pixel becomes roughness, not flicker.
+- Running lengthens the stride. The pace of footsteps rises only a little.
+- Wind must be visible, as gusts that move through the trees.
+- Avoid even scattering. Plants grow in groups, with thickets, glades and rare giant trees.

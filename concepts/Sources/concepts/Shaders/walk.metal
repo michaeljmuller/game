@@ -13,13 +13,32 @@ struct Frame {
 };
 struct Kind { float4 lodEnd; uint firstSlot, lods; float radius, midY; };
 struct Placed { packed_float3 pos; float angle, scale, shade; uint kind, pad; };
-struct CullView { float4 plane[5]; float4 eye; uint count, firstSlot, minLod; float reach; float shadowPass, lodScale, pad1, pad2; };
+struct CullView { float4 plane[5]; float4 eye; uint count, firstSlot, minLod; float reach; float shadowPass, lodScale; uint fadeSlot; float pad; };
 struct DrawArgs { uint indexCount; atomic_uint instanceCount; uint indexStart; int baseVertex; uint baseInstance; };
 
 constexpr sampler linClamp(filter::linear, mip_filter::linear, address::clamp_to_edge, max_anisotropy(4));
 constexpr sampler bilinear(filter::linear, address::clamp_to_edge);
 constexpr sampler shadowS(filter::linear, address::clamp_to_edge, compare_func::less_equal);
 
+constant bool FADING [[function_constant(0)]];
+static uint idOf(uint raw) { return raw & 0xFFFFFu; }
+static float fadeOf(uint raw) { float f = float((raw >> 20) & 2047u) / 2047; return raw >> 31 ? -f : f; }
+static bool faded(float f, float2 px, constant Frame &F) {
+    float n = fract(52.9829189 * fract(dot(px + 5.588 * fmod(F.size.w, 16.0), float2(0.06711056, 0.00583715))));
+    return f > 0 ? n >= f : n < -f;
+}
+// ---------- wind ----------
+// Gusts roll across the island, so you can watch one coming through the trees.
+static float gust(float2 p, float T) {
+    float x = dot(p, float2(0.8, 0.6)) - T * 6.5, y = dot(p, float2(-0.6, 0.8));
+    return saturate(0.46 + 0.34 * sin(x * 0.055 + 1.3 * sin(y * 0.031)) + 0.22 * sin(x * 0.131 + y * 0.02 + 2));
+}
+static float3 sway(float3 root, float h, float T) {         // the whole plant leans; roots stay put
+    h = clamp(h, 0.0, 22.0);
+    float g = gust(root.xz, T), ph = dot(root.xz, float2(0.31, 0.47));
+    float a = (0.0016 * h * h + 0.007 * h) * g;
+    return float3(0.8, 0, 0.6) * a * (0.62 + 0.38 * sin(T * 1.25 + ph)) + float3(-0.6, 0, 0.8) * a * 0.32 * sin(T * 0.93 + ph * 1.7);
+}
 // ---------- choosing what to draw ----------
 kernel void cull(device const Placed *P [[buffer(0)]], device const Kind *K [[buffer(1)]], constant CullView &C [[buffer(2)]],
                  device DrawArgs *args [[buffer(3)]], device uint *ids [[buffer(4)]], uint i [[thread_position_in_grid]]) {
@@ -35,6 +54,14 @@ kernel void cull(device const Placed *P [[buffer(0)]], device const Kind *K [[bu
     while (lod < k.lods && v > k.lodEnd[lod]) lod++;
     lod = max(lod, min(C.minLod, k.lods - 1));
     if (lod >= k.lods) return;
+    // Close to a change of detail, both levels are drawn in complementary dots, so one melts into the other.
+    float end = k.lodEnd[lod], t = (v / end - 0.80) / 0.20;
+    if (C.shadowPass == 0 && t > 0 && end < 5000) {
+        uint q = uint(clamp(1 - t, 0.001, 0.999) * 2047) << 20, a = C.fadeSlot + k.firstSlot + lod;
+        ids[args[a].baseInstance + atomic_fetch_add_explicit(&args[a].instanceCount, 1, memory_order_relaxed)] = i | q;
+        if (lod + 1 < k.lods) ids[args[a + 1].baseInstance + atomic_fetch_add_explicit(&args[a + 1].instanceCount, 1, memory_order_relaxed)] = i | q | 0x80000000u;
+        return;
+    }
     uint slot = C.firstSlot + k.firstSlot + lod;
     uint n = atomic_fetch_add_explicit(&args[slot].instanceCount, 1, memory_order_relaxed);
     ids[args[slot].baseInstance + n] = i;
@@ -114,7 +141,7 @@ static float3 light(thread Surf &s, float3 p, float3 n, float3 view, float shade
     float nl = dot(s.n, U.keyDir.xyz);
     float3 sun = nl > 0 ? U.keyColor.rgb * nl : U.keyColor.rgb * -nl * s.translucent * float3(1.35, 1.25, 0.6);
     float3 amb = skyLight(s.n, U, sky) * open;
-    amb += U.keyColor.rgb * float3(0.085, 0.088, 0.052) * (1 - open);                    // sunlight passed around under the trees
+    amb += U.keyColor.rgb * float3(0.200, 0.205, 0.105) * (1 - open);                    // sunlight passed around under the trees
     if (s.translucent > 0) amb += U.keyColor.rgb * float3(0.045, 0.060, 0.012) * open;    // light passed on by other leaves
     float3 c = s.albedo * (sun * shade + amb);
     if (s.gloss > 0) {
@@ -172,35 +199,66 @@ fragment Pixel groundFragment(GroundOut in [[stage_in]], constant Frame &F [[buf
     float3 n = normalize(float3(t.x, sqrt(saturate(1 - t.x * t.x - t.y * t.y)), t.y));
     float shut = underTrees(p, 0, F, canopy);
     Surf s; s.albedo = 0.5; s.n = n; s.emit = 0; s.translucent = 0; s.mat = 0; s.snowy = false; s.gloss = 0; s.rough = 0.1;
-    groundLook(p, n, t.w, dist, shut, s);
+    float mark = close ? t.w : 0;
+    groundLook(p, n, close ? 0.0 : t.w, dist, shut, s);
+    if (mark < 0) {         // faint side path
+        float3 dirt = mix(float3(0.20, 0.13, 0.07), float3(0.42, 0.31, 0.19), saturate(0.5 + fbm(p * 1.7, 4))) * (1 + 0.4 * vnoise(p * 27) * smoothstep(35.0, 8.0, dist));
+        s.albedo = mix(s.albedo, dirt, saturate(-mark * 1.1)); 
+    }
+    float flow = smoothstep(0.35, 0.65, mark);
+    if (mark > 0) {
+        // Shallow running water over pebbles.
+        float px = max(length(dfdx(p.xz)), length(dfdy(p.xz))), fine = saturate(1.3 - px * 34), c1 = vnoise(p * 7), c2 = vnoise(p * 17 + 4);
+        float3 bed = mix(float3(0.16, 0.13, 0.095), float3(0.46, 0.41, 0.33), saturate(0.45 + 0.7 * c1 * fine + 0.45 * c2 * fine));
+        s.albedo = mix(s.albedo * mix(1.0, 0.5, smoothstep(0.02, 0.4, mark)), bed * float3(0.62, 0.74, 0.70), flow);
+        if (flow > 0) {
+            float2 down = n.xz / max(length(n.xz), 0.02), q = p.xz * 2.6; float T = F.eye.w * 0.55, k0 = fract(T), k1 = fract(T + 0.5), m = abs(k0 * 2 - 1); float2 g = 0;
+            for (int i = 0; i < 2; i++) {
+                float k = i ? k1 : k0, w = i ? m : 1 - m; float2 u = q - down * k * 2.0 + i * 17.3;
+                float a = vnoise(float3(u, 1)) + 0.5 * vnoise(float3(u * 2.7, 2)); g += w * float2(vnoise(float3(u + float2(0.07, 0), 1)) + 0.5 * vnoise(float3(u * 2.7 + float2(0.19, 0), 2)) - a, vnoise(float3(u + float2(0, 0.07), 1)) + 0.5 * vnoise(float3(u * 2.7 + float2(0, 0.19), 2)) - a);
+            }
+            s.n = normalize(mix(s.n, normalize(float3(-g.x * 0.55 * fine, 1, -g.y * 0.55 * fine)), flow)); s.gloss = max(s.gloss, 0.85 * flow); s.rough = mix(0.22, 0.05, fine);
+            s.albedo += flow * fine * 0.14 * smoothstep(0.17, 0.34, abs(g.x) + abs(g.y)) * smoothstep(0.03, 0.12, length(n.xz));
+        }
+    }
     float sh = shadowAt(p, n, F, S, in.pos.xy);
     if (max(abs(p.x - F.eye.x), abs(p.z - F.eye.z)) > F.cascade.w * 0.9) sh = 1 - 0.75 * shut;
-    if (p.y < 0) sh *= dist < 90 ? caustic(p.xz + 0.12 * float2(sin(F.eye.w * 0.9 + p.z), cos(F.eye.w * 0.7 + p.x)) + F.eye.w * 0.05) : 1.0;
+    if (p.y < 0) {
+        float keep = saturate(1.3 - 9 * max(length(dfdx(p.xz)), length(dfdy(p.xz)))) * smoothstep(90.0, 40.0, dist);
+        if (keep > 0) sh *= mix(1.0, caustic(p.xz + 0.12 * float2(sin(F.eye.w * 0.9 + p.z), cos(F.eye.w * 0.7 + p.x)) + F.eye.w * 0.05), keep);
+    }
     Pixel o; o.color = float4(haze(light(s, p, n, v, sh, 1 - 0.80 * shut, U, sky), p, F, sky), 1);
     o.motion = motionOf(in.cur, in.old, F); return o;
 }
 
 // ---------- plants, rocks and the wreck ----------
-struct ObjOut { float4 pos [[position]]; float3 wp, n, lp; float4 cur, old; float aux [[flat]]; float shade [[flat]]; float base [[flat]]; };
+struct ObjOut { float4 pos [[position]]; float3 wp, n, lp; float4 cur, old; float aux [[flat]]; float shade [[flat]]; float base [[flat]]; float fade [[flat]]; };
 static float3 turn(float3 v, float a) { float c = cos(a), s = sin(a); return float3(v.x * c + v.z * s, v.y, -v.x * s + v.z * c); }
-static float3 breeze(float3 p, float3 lp, int mat, float scale, float time) {
-    if (mat != 9 && mat != 10 && mat != 11 && mat != 15) return 0;
-    float gust = 0.55 + 0.45 * sin(time * 0.37 + p.x * 0.021 + p.z * 0.017);
-    float h = min(lp.y * scale, 14.0);
-    float slow = sin(time * 1.1 + p.x * 0.11 + p.z * 0.13) * (mat == 11 ? 0.10 * h : 0.0062 * h);
-    float quick = sin(time * 3.7 + dot(p, float3(1.9, 1.3, 2.3))) * (mat == 10 ? 0.022 : 0.012);
-    return float3(slow + quick, quick * 0.6, slow * 0.55 - quick) * gust;
+static float3 breeze(float3 p, float3 lp, float aux, Placed o, float T, thread float3 &twist) {
+    int mat = int(aux); twist = 0;
+    if (!(mat == 3 || mat == 9 || mat == 10 || mat == 11 || mat == 15 || mat == 17)) return 0;
+    float h = lp.y * o.scale; float3 root = float3(o.pos), d = sway(root, h, T);
+    if (mat == 3 || mat == 17) return d;
+    float g = 0.25 + 0.75 * gust(p.xz, T), f = fract(aux) * 97;
+    if (mat == 11) { float k = 0.16 * max(h, 0.0) * g; return d + float3(0.8, -0.15, 0.6) * k * (0.6 + 0.4 * sin(T * 2.6 + dot(p.xz, float2(1.1, 0.8)))) + float3(-0.6, 0, 0.8) * k * 0.4 * sin(T * 3.4 + f); }
+    // Boughs move together, and each leaf trembles on its own.
+    float3 c = lp * o.scale; float bough = (0.012 + 0.050 * saturate(h / 7)) * g;
+    d += bough * float3(sin(T * 1.9 + dot(c, float3(0.8, 0.6, 1.0))), 0.7 * sin(T * 2.3 + dot(c, float3(1.0, 0.5, 0.7)) + 1), sin(T * 1.7 + dot(c, float3(0.6, 0.9, 0.8)) + 2));
+    twist = g * float3(sin(T * 6.1 + f), sin(T * 5.0 + f * 1.7), sin(T * 6.9 + f * 0.6));
+    return d + twist * (mat == 10 ? 0.012 : 0.016) * min(1.0, 0.4 + h / 4);
 }
 vertex ObjOut objVertex(uint vid [[vertex_id]], uint iid [[instance_id]], constant Frame &F [[buffer(0)]], device const Vtx *V [[buffer(1)]],
                         device const Placed *P [[buffer(2)]], device const uint *ids [[buffer(3)]]) {
-    Vtx v = V[vid]; Placed p = P[ids[iid]];
-    ObjOut o; o.lp = float3(v.p); o.n = turn(float3(v.n), p.angle); o.aux = v.aux; o.shade = p.shade; o.base = p.pos.y;
-    float3 w = turn(float3(v.p), p.angle) * p.scale + float3(p.pos); int mat = int(v.aux);
-    o.wp = w + breeze(w, o.lp, mat, p.scale, F.eye.w);
-    float3 b = w + breeze(w, o.lp, mat, p.scale, F.prev.w);
+    Vtx v = V[vid]; Placed p = P[idOf(ids[iid])]; float3 tw, tw0;
+    ObjOut o; o.fade = fadeOf(ids[iid]); o.lp = float3(v.p); o.n = turn(float3(v.n), p.angle); o.aux = v.aux; o.shade = p.shade; o.base = p.pos.y;
+    float3 w = turn(float3(v.p), p.angle) * p.scale + float3(p.pos);
+    o.wp = w + breeze(w, o.lp, v.aux, p, F.eye.w, tw); o.n += tw * 0.16;       // trembling leaves catch the light
+    float3 b = w + breeze(w, o.lp, v.aux, p, F.prev.w, tw0);
     o.pos = F.viewProj * float4(o.wp, 1); o.cur = F.plainViewProj * float4(o.wp, 1); o.old = F.prevViewProj * float4(b, 1);
     return o;
 }
+// No two plants are quite the same green.
+static float3 leafTint(float inst) { float a = fract(inst * 7.31), b = fract(inst * 23.7); return (0.72 + 0.6 * inst) * mix(float3(0.80, 1.0, 1.25), float3(1.38, 1.04, 0.62), a) * mix(1.0, 0.82, b); }
 static void objLook(int mat, float shade, float inst, float3 lp, float3 p, float3 n, float dist, thread Surf &s) {
     switch (mat) {
     case 3: s.albedo = float3(0.15, 0.105, 0.072) * (0.7 + 0.8 * fbm(lp * float3(22, 3, 22), 3)); if (dist < 40) s.n = bump(p, n, 14, 0.5, 2); break;
@@ -211,7 +269,7 @@ static void objLook(int mat, float shade, float inst, float3 lp, float3 p, float
         if (p.y < 0.2) s.albedo *= 0.45;
         break; }
     case 8: s.gloss = 0.8; s.albedo = float3(0.06, 0.055, 0.05); break;
-    case 9: s.albedo = mix(float3(0.040, 0.125, 0.016), float3(0.195, 0.315, 0.040), shade) * (0.72 + 0.6 * inst); s.translucent = 0.75; s.gloss = dist < 60 ? 0.7 : 0; s.rough = 0.28; break;
+    case 9: s.albedo = mix(float3(0.040, 0.125, 0.016), float3(0.195, 0.315, 0.040), shade) * (inst < 0 ? float3(1) : leafTint(inst)); s.translucent = 0.75; s.gloss = dist < 60 ? 0.7 : 0; s.rough = 0.28; break;
     case 10: s.albedo = mix(float3(0.045, 0.120, 0.016), float3(0.215, 0.285, 0.045), shade); s.translucent = 0.8; s.gloss = dist < 60 ? 0.9 : 0; s.rough = 0.20; break;
     case 11: s.albedo = mix(mix(float3(0.13, 0.20, 0.045), float3(0.42, 0.38, 0.15), shade), mix(float3(0.06, 0.15, 0.022), float3(0.20, 0.29, 0.06), shade), smoothstep(3.0, 4.4, p.y)); s.translucent = 0.6; break;
     case 12: { float d = smoothstep(0.05, 0.5, fbm(lp * 1.7, 5)); s.albedo = mix(float3(0.84, 0.82, 0.76), float3(0.50, 0.44, 0.36), d * 0.55); s.gloss = 1; s.rough = 0.06; break; }
@@ -219,11 +277,20 @@ static void objLook(int mat, float shade, float inst, float3 lp, float3 p, float
     case 14: s.albedo = float3(0.015, 0.03, 0.035); s.gloss = 2.2; s.rough = 0.01; break;
     case 15: s.albedo = mix(float3(0.88, 0.05, 0.16), float3(0.98, 0.42, 0.10), shade); s.translucent = 0.6; break;
     case 17: { float ring = 0.5 + 0.5 * vnoise(float3(0, lp.y * 9, 1)); s.albedo = float3(0.30, 0.245, 0.19) * (0.55 + 0.7 * ring) * (1 + 0.5 * fbm(lp * float3(14, 3, 14), 3)); if (dist < 40) s.n = bump(lp, n, 7, 0.25, 2); break; }
+    case 22: {      // shells and shelf fungus
+        float3 c = shade < 0.35 ? float3(0.86, 0.80, 0.70) : shade < 0.6 ? float3(0.85, 0.55, 0.42) : shade < 0.8 ? float3(0.62, 0.42, 0.34) : float3(0.80, 0.66, 0.46);
+        s.albedo = c * (0.82 + 0.35 * vnoise(lp * 160)); s.gloss = 0.6; s.rough = 0.25; break; }
+    case 23: { float g = fbm(float3(lp.x * 3, lp.y * 34, lp.z * 34), 3); s.albedo = mix(float3(0.34, 0.29, 0.24), float3(0.68, 0.63, 0.56), saturate(0.55 + 0.9 * g)); if (dist < 30) s.n = bump(lp, n, 20, 0.35, 2); break; }
+    case 24: s.albedo = mix(float3(0.075, 0.055, 0.018), float3(0.17, 0.12, 0.030), shade); s.translucent = 0.35; s.gloss = 0.9; s.rough = 0.2; break;
+    case 25: {      // rotting bark under moss
+        float3 b = float3(0.13, 0.085, 0.055) * (0.7 + 0.8 * fbm(lp * float3(4, 22, 22), 3)); float moss = smoothstep(-0.55, 0.75, n.y * 0.6 + 1.1 * fbm(lp * 2.6 + inst * 20, 4));
+        s.albedo = mix(b, float3(0.085, 0.165, 0.022) * (0.75 + 0.7 * vnoise(lp * 34)), moss); if (dist < 40) s.n = bump(lp, n, 12, 0.5, 3); break; }
     default: s.albedo = 0.5;
     }
 }
 fragment Pixel objFragment(ObjOut in [[stage_in]], constant Frame &F [[buffer(0)]], constant Uniforms &U [[buffer(1)]],
                            texture2d<float> sky [[texture(4)]], depth2d_array<float> S [[texture(5)]], texture2d<float> canopy [[texture(6)]]) {
+    if (FADING && faded(in.fade, in.pos.xy, F)) { discard_fragment(); return { float4(0), float2(0) }; }
     float3 p = in.wp, v = p - F.eye.xyz; float dist = length(v); v /= dist;
     float3 n = normalize(in.n); if (dot(n, v) > 0) n = -n;
     int mat = int(in.aux);
@@ -241,9 +308,9 @@ fragment Pixel objFragment(ObjOut in [[stage_in]], constant Frame &F [[buffer(0)
 struct ShadowOut { float4 pos [[position]]; };
 vertex ShadowOut shadowVertex(uint vid [[vertex_id]], uint iid [[instance_id]], constant float4x4 &M [[buffer(0)]], device const Vtx *V [[buffer(1)]],
                               device const Placed *P [[buffer(2)]], device const uint *ids [[buffer(3)]], constant float &time [[buffer(4)]]) {
-    Vtx v = V[vid]; Placed p = P[ids[iid]];
+    Vtx v = V[vid]; Placed p = P[idOf(ids[iid])]; float3 tw;
     float3 w = turn(float3(v.p), p.angle) * p.scale + float3(p.pos);
-    return { M * float4(w + breeze(w, float3(v.p), int(v.aux), p.scale, time), 1) };
+    return { M * float4(w + breeze(w, float3(v.p), v.aux, p, time, tw), 1) };
 }
 
 // ---------- flat stand-ins for distant trees ----------
@@ -257,14 +324,14 @@ struct BakePixel { float4 color [[color(0)]]; float4 normal [[color(1)]]; };
 fragment BakePixel bakeFragment(BakeOut in [[stage_in]], bool front [[front_facing]], constant BakeView &B [[buffer(0)]]) {
     Surf s; float3 n = normalize(in.n); if (dot(n, B.info.xyz) < 0) n = -n;
     s.albedo = 0.5; s.n = n; s.gloss = 0; s.translucent = 0; s.emit = 0; s.rough = 0; s.snowy = false; s.mat = 0;
-    objLook(int(in.aux), fract(in.aux) / 0.98, 0.47, in.lp, in.lp + float3(0, 5, 0), n, 100, s);
+    objLook(int(in.aux), fract(in.aux) / 0.98, -1.0, in.lp, in.lp + float3(0, 5, 0), n, 100, s);
     float open = 0.45 + 0.55 * smoothstep(-0.2, 0.9, n.y * 0.5 + fract(in.aux));
     return { float4(sqrt(saturate(s.albedo * 2)), 1), float4(n * 0.5 + 0.5, open) };
 }
-struct CardOut { float4 pos [[position]]; float3 wp; float2 uv; float4 cur, old; uint layer [[flat]]; float shade [[flat]], angle [[flat]], base [[flat]], height [[flat]]; };
+struct CardOut { float4 pos [[position]]; float3 wp; float2 uv; float4 cur, old; uint layer [[flat]]; float shade [[flat]], angle [[flat]], base [[flat]], fade [[flat]]; };
 vertex CardOut cardVertex(uint vid [[vertex_id]], uint iid [[instance_id]], constant Frame &F [[buffer(0)]], device const Vtx *V [[buffer(1)]],
                           device const Placed *P [[buffer(2)]], device const uint *ids [[buffer(3)]], device const Kind *K [[buffer(4)]], constant uint *layers [[buffer(5)]]) {
-    float2 q = V[vid].p.xy; Placed p = P[ids[iid]]; Kind k = K[p.kind];
+    float2 q = V[vid].p.xy; Placed p = P[idOf(ids[iid])]; Kind k = K[p.kind];
     float3 c = float3(p.pos) + float3(0, k.midY * p.scale, 0), to = F.eye.xyz - c;
     float3 l = turn(to, -p.angle);
     float az = fract(atan2(l.z, l.x) / (2 * M_PI_F) + 1.0) * 16, el = atan2(l.y, length(l.xz)) / (M_PI_F / 6);
@@ -274,18 +341,20 @@ vertex CardOut cardVertex(uint vid [[vertex_id]], uint iid [[instance_id]], cons
     top *= sign(top.y);
     float3 w = c + turn(right * q.x + top * q.y, p.angle) * k.radius * p.scale;
     CardOut o; o.wp = w; o.uv = float2((fmod(a, 16.0) + q.x * 0.5 + 0.5) / 16, (e + 0.5 - q.y * 0.5) / 3);
-    o.layer = layers[p.kind]; o.shade = p.shade; o.angle = p.angle; o.base = p.pos.y; o.height = k.radius * p.scale;
-    o.pos = F.viewProj * float4(w, 1); o.cur = F.plainViewProj * float4(w, 1); o.old = F.prevViewProj * float4(w, 1); return o;
+    o.layer = layers[p.kind]; o.shade = p.shade; o.angle = p.angle; o.base = p.pos.y; o.fade = fadeOf(ids[iid]);
+    float up2 = w.y - p.pos.y; float3 w1 = w + sway(float3(p.pos), up2, F.eye.w), w0 = w + sway(float3(p.pos), up2, F.prev.w); o.wp = w1;
+    o.pos = F.viewProj * float4(w1, 1); o.cur = F.plainViewProj * float4(w1, 1); o.old = F.prevViewProj * float4(w0, 1); return o;
 }
 fragment Pixel cardFragment(CardOut in [[stage_in]], constant Frame &F [[buffer(0)]], constant Uniforms &U [[buffer(1)]],
                             texture2d_array<float> colors [[texture(0)]], texture2d_array<float> normals [[texture(1)]], texture2d<float> sky [[texture(4)]],
                             depth2d_array<float> S [[texture(5)]], texture2d<float> canopy [[texture(6)]]) {
     constexpr sampler cs(filter::linear, mip_filter::linear, address::clamp_to_edge, lod_clamp(0, 4));
+    if (FADING && faded(in.fade, in.pos.xy, F)) { discard_fragment(); return { float4(0), float2(0) }; }
     float4 c = colors.sample(cs, in.uv, in.layer);
     if (c.a < 0.38) { discard_fragment(); return { float4(0), float2(0) }; }
     float4 t = normals.sample(cs, in.uv, in.layer);
     float3 n = normalize(turn(t.xyz / max(c.a, 0.3) * 2 - 1, in.angle)), v = normalize(in.wp - F.eye.xyz), alb = c.rgb / max(c.a, 0.3);
-    alb = alb * alb * 0.5 * (0.72 + 0.6 * in.shade);
+    alb = alb * alb * 0.5 * leafTint(in.shade);
     Surf s; s.albedo = alb; s.n = n; s.emit = 0; s.translucent = 0.75; s.mat = 9; s.snowy = false; s.gloss = 0; s.rough = 0.3;
     float open = saturate(t.w / max(c.a, 0.3)), shut = underTrees(in.wp, in.wp.y - in.base, F, canopy);
     float sh = shadowAt(in.wp, U.keyDir.xyz * 1.5, F, S, in.pos.xy) * mix(0.45, 1.0, open);
@@ -335,15 +404,17 @@ vertex SeaOut seaVertex(uint vid [[vertex_id]], constant Frame &F [[buffer(0)]])
 fragment Pixel seaFragment(SeaOut in [[stage_in]], constant Frame &F [[buffer(0)]], constant Uniforms &U [[buffer(1)]], depth2d<float> depth [[texture(0)]],
                            texture2d<float> scene [[texture(1)]], texture2d<float> nearN [[texture(2)]], texture2d<float> farN [[texture(3)]], texture2d<float> sky [[texture(4)]],
                            depth2d_array<float> S [[texture(5)]]) {
+    float footprint = max(length(dfdx(in.wp.xz)), length(dfdy(in.wp.xz)));       // metres of sea covered by one pixel
     float2 uv = in.pos.xy / F.size.xy; float zHere = in.pos.z, zScene = depth.read(uint2(in.pos.xy));
     if (zScene > zHere) { discard_fragment(); return { float4(0), float2(0) }; }     // without the return, hidden water still costs time
     float3 p = in.wp, v = p - F.eye.xyz; float dist = length(v); v /= dist; float T = F.eye.w; bool above = v.y < 0;
     float h = inPatch(p.xz, F.patchBox) ? nearN.sample(bilinear, (p.xz - F.patchBox.xy) * F.patchBox.z, level(0)).z : farN.sample(bilinear, (p.xz - F.farBox.xy) * F.farBox.z, level(0)).z;
     float deep = max(p.y - h, 0.0), calm = mix(0.35, 1.0, smoothstep(0.3, 5.0, deep));
-    float2 w = p.xz, q = w + 0.5 * vnoise(float3(w * 0.21, 9 + T * 0.10)), sl = 0;
+    float2 w = p.xz, q = w + 0.5 * vnoise(float3(w * 0.21, 9 + T * 0.10)), sl = 0; float lost = 0;
     for (int i = 0; i < 6; i++) {
-        float f = 0.42 * pow(1.93, float(i)), fade = saturate(1.7 - dist * f * 0.0075);
-        if (fade <= 0) break;
+        // Waves too small for a pixel would flicker, so they become roughness instead.
+        float f = 0.42 * pow(1.93, float(i)), fade = saturate(1.35 - footprint * f * 3.0); lost += (1 - fade) / 6;
+        if (fade <= 0) continue;
         float an = 0.5 + 1.7 * sin(i * 2.4), go = T * sqrt(9.8 / (f * 6.28)) * 0.5; float2 d = float2(cos(an), sin(an)), e = float2(-d.y, d.x);
         float v0 = vnoise(float3((dot(q, d) - go) * f, dot(q, e) * 0.35 * f, i * 5.0 + T * 0.18)), v1 = vnoise(float3((dot(q, d) - go) * f + 0.08, dot(q, e) * 0.35 * f, i * 5.0 + T * 0.18));
         sl += d * (v1 - v0) / 0.08 * 0.040 * fade;
@@ -363,15 +434,15 @@ fragment Pixel seaFragment(SeaOut in [[stage_in]], constant Frame &F [[buffer(0)
     if (!above) { Pixel o; o.color = float4(c * 0.9 + 0.1 * skyColor(float3(v.x, abs(v.y), v.z), sky, false, U), 1); o.motion = motionOf(in.cur, in.old, F); return o; }
     // Reflections: search the picture first, then use the sky.
     float3 r = reflect(v, n); r.y = abs(r.y) + 0.002; r = normalize(r);
-    float spread = saturate(dist / 260);
+    float spread = saturate(max(dist / 260, lost));
     float3 rc = sky.sample(skyS, uvFromDir(normalize(r + float3(0, 0.10 * spread, 0))), level(1 + 4 * spread)).rgb;
-    float t = 0.4 + dist * 0.012, jit = fract(52.9829189 * fract(dot(in.pos.xy + 5.588 * fmod(F.size.w, 16.0), float2(0.06711056, 0.00583715))));
+    float t = 0.4 + dist * 0.012, jit = fract(52.9829189 * fract(dot(in.pos.xy + 5.588 * fmod(F.size.w, 16.0) * (lost > 0.3 ? 0.0 : 1.0), float2(0.06711056, 0.00583715))));
     t *= 0.7 + 0.6 * jit;
     for (int i = 0; i < 22; i++) {
         float4 s = F.viewProj * float4(p + r * t, 1); if (s.w <= 0) break;
         float2 su = s.xy / s.w * float2(0.5, -0.5) + 0.5; if (any(su < 0) || any(su > 1)) break;
         float zs = F.size.z / max(depth.read(uint2(su * F.size.xy)), 1e-9), gap = s.w - zs;
-        if (gap > 0 && gap < t * 0.38 + 0.4) { float2 e = min(su, 1 - su); rc = mix(rc, scene.sample(bilinear, su, level(0)).rgb, saturate(min(e.x, e.y) * 14)); break; }
+        if (gap > 0 && gap < t * 0.38 + 0.4) { float2 e = min(su, 1 - su); rc = mix(rc, scene.sample(bilinear, su, level(0)).rgb, saturate(min(e.x, e.y) * 14) * (1 - 0.55 * spread)); break; }
         t *= 1.30;
     }
     float glint = pow(saturate(dot(r, U.keyDir.xyz)), mix(1400.0, 240.0, spread)) * mix(24.0, 6.0, spread);
@@ -382,7 +453,7 @@ fragment Pixel seaFragment(SeaOut in [[stage_in]], constant Frame &F [[buffer(0)
     float edge = deep + swash * smoothstep(0.7, 0.1, deep) + 0.10 * vnoise(float3(w * 0.45, 3 + T * 0.05)) + 0.03 * vnoise(float3(w * 2.3, 4));
     float line = max(smoothstep(0.075, 0.02, edge), 0.85 * smoothstep(0.055, 0.0, abs(edge - 0.21))); line = max(line, 0.55 * smoothstep(0.05, 0.0, abs(edge - 0.42)));
     float2 fw = w + float2(0.10 * sin(T * 0.62), 0); float lace = 1 - abs(vnoise(float3(fw * 4.5 + 0.6 * vnoise(float3(fw * 3, 2)), 6 + T * 0.12)));
-    float foam = line * smoothstep(0.74, 1.02, lace + 0.45 * line - 0.12);
+    float foam = line * mix(0.35, smoothstep(0.74, 1.02, lace + 0.45 * line - 0.12), saturate(1.6 - footprint * 8));
     c = mix(c, float3(0.90, 0.93, 0.94) * (U.keyColor.rgb * U.keyDir.y * sh + skyLight(float3(0, 1, 0), U, sky)), foam);
     c = mix(under, c, smoothstep(0.0, 0.025, deep));            // no hard line where the water ends
     Pixel o; o.color = float4(haze(c, p, F, sky), 1); o.motion = motionOf(in.cur, in.old, F); return o;
@@ -400,4 +471,65 @@ fragment float4 finishFragment(Full in [[stage_in]], texture2d<float> src [[text
     l = dot(c, float3(0.229, 0.692, 0.079)); c = max(l + (c - l) * 1.14, 0.0);
     float m = max3(c.r, c.g, c.b) + 1e-6, t = U.peak * (1 - exp(-m / U.peak));
     return float4(mix(c / m, float3(1), 0.55 * smoothstep(0.9, 5.0, m / U.peak)) * t, 1);
+}
+
+// ---------- animals ----------
+struct Beast { float4 pos, rot, look, oldPos, oldRot; };        // pos.w size; rot yaw, pitch, roll, phase; look sort, shade, active
+struct BeastOut { float4 pos [[position]]; float3 wp, n, lp; float4 cur, old; int part [[flat]]; float tone [[flat]]; int sort [[flat]]; float shade [[flat]]; };
+static float3 pose(float3 p, float3 n, int part, float tone, float4 rot, float4 look, thread float3 &nn) {
+    int sort = int(look.x); float ph = rot.w, z = abs(p.z), sg = p.z < 0 ? -1.0 : 1.0;
+    if (sort == 0) p.z += 0.10 * sin(ph - p.x * 4.5) * smoothstep(0.35, -0.7, p.x);
+    else if (sort <= 3 && part == 1) {
+        float fold = sort == 3 ? 1 - look.z : 0;               // a bird on the ground tucks its wings in
+        float a = mix(0.10, 0.62 * sin(ph), look.z) * z + mix(0.0, 0.42 * sin(ph - 1.0), look.z) * z * z;
+        p.y += a * 0.85; p.z = sg * z * (1 - 0.16 * abs(a)); n = normalize(n + float3(0, 0, -sg * a * 0.8));
+        if (fold > 0.5) { p = float3(0.16 - z * 0.62 + p.x * 0.18, 0.03 + 0.10 * p.x, sg * (0.105 + 0.02 * z)); n = float3(0, 0.5, sg); }
+    } else if (sort == 3 && part == 3) { p.y += 0; if (look.z > 0.5) p = float3(-0.25 + p.y * 0.4, -0.05, p.z); else p.x += 0.20 * smoothstep(-0.06, -0.5, p.y) * sin(ph + (sg > 0 ? 3.14 : 0.0)) * step(0.1, abs(rot.w)); }
+    else if (sort == 4 && part == 1) { float a = 0.55 + 0.80 * sin(ph); p.y += z * sin(a); p.z = sg * z * cos(a); n = normalize(float3(0, cos(a), -sg * sin(a))); }
+    else if (sort == 5 && part == 1) { p.y += z * 0.28 * sin(ph + (p.x > 0.1 ? 0.0 : 2.0)); }
+    else if (sort == 6 && part == 3 && tone > 0.05) { float k = smoothstep(0.45, 1.1, z), s = sin(ph * 1.0 + tone * 11 + (sg > 0 ? 0.0 : 2.0)); p.y += 0.16 * k * max(s, 0.0) * look.z; p.z += 0.13 * k * cos(ph + tone * 11 + (sg > 0 ? 0.0 : 2.0)) * look.z; }
+    float c = cos(rot.z), s = sin(rot.z); p = float3(p.x, p.y * c - p.z * s, p.y * s + p.z * c); n = float3(n.x, n.y * c - n.z * s, n.y * s + n.z * c);
+    c = cos(rot.y); s = sin(rot.y); p = float3(p.x * c - p.y * s, p.x * s + p.y * c, p.z); n = float3(n.x * c - n.y * s, n.x * s + n.y * c, n.z);
+    nn = turn(n, rot.x); return turn(p, rot.x);
+}
+static float lift(int sort) { return sort == 3 ? 0.5 : 0.0; }
+vertex BeastOut beastVertex(uint vid [[vertex_id]], uint iid [[instance_id]], constant Frame &F [[buffer(0)]], device const Vtx *V [[buffer(1)]], device const Beast *B [[buffer(2)]]) {
+    Vtx v = V[vid]; Beast b = B[iid]; BeastOut o; float3 nn, n0; o.part = int(v.aux); o.tone = fract(v.aux) / 0.98; o.sort = int(b.look.x); o.shade = b.look.y; o.lp = float3(v.p);
+    float up = lift(o.sort);
+    o.wp = b.pos.xyz + (pose(o.lp, float3(v.n), o.part, o.tone, b.rot, b.look, nn) + float3(0, up, 0)) * b.pos.w; o.n = nn;
+    float3 w = b.oldPos.xyz + (pose(o.lp, float3(v.n), o.part, o.tone, b.oldRot, b.look, n0) + float3(0, up, 0)) * b.pos.w;
+    o.pos = F.viewProj * float4(o.wp, 1); o.cur = F.plainViewProj * float4(o.wp, 1); o.old = F.prevViewProj * float4(w, 1); return o;
+}
+vertex ShadowOut beastShadow(uint vid [[vertex_id]], uint iid [[instance_id]], constant float4x4 &M [[buffer(0)]], device const Vtx *V [[buffer(1)]], device const Beast *B [[buffer(2)]]) {
+    Vtx v = V[vid]; Beast b = B[iid]; float3 nn;
+    return { M * float4(b.pos.xyz + (pose(float3(v.p), float3(v.n), int(v.aux), fract(v.aux) / 0.98, b.rot, b.look, nn) + float3(0, lift(int(b.look.x)), 0)) * b.pos.w, 1) };
+}
+fragment Pixel beastFragment(BeastOut in [[stage_in]], constant Frame &F [[buffer(0)]], constant Uniforms &U [[buffer(1)]],
+                             texture2d<float> sky [[texture(4)]], depth2d_array<float> S [[texture(5)]], texture2d<float> canopy [[texture(6)]]) {
+    float3 p = in.wp, v = normalize(p - F.eye.xyz), n = normalize(in.n), l = in.lp; if (dot(n, v) > 0) n = -n;
+    Surf s; s.n = n; s.emit = 0; s.translucent = 0; s.mat = 0; s.snowy = false; s.gloss = 0.4; s.rough = 0.35; s.albedo = 0.5;
+    float z = abs(l.z), h = in.shade; int k = int(h * 3);
+    if (in.part == 2) { s.albedo = in.tone > 0.5 ? (in.sort == 1 ? float3(0.90, 0.42, 0.05) : float3(0.09, 0.07, 0.06)) : float3(0.012); s.gloss = 1.5; s.rough = 0.05; }
+    else switch (in.sort) {
+    case 0: {
+        float back = smoothstep(-0.08, 0.12, l.y), bar = smoothstep(0.25, 0.45, sin(l.x * 17 + 0.6));
+        float3 c = k == 0 ? mix(float3(0.72, 0.80, 0.84), float3(0.10, 0.30, 0.50), back) : k == 1 ? mix(float3(0.98, 0.76, 0.06), float3(0.05, 0.05, 0.10), bar * 0.95) : mix(float3(0.15, 0.68, 0.66), float3(0.05, 0.20, 0.48), back);
+        if (k == 2) c = mix(c, float3(0.95, 0.40, 0.42), smoothstep(0.03, 0.0, abs(l.y - 0.02)) * 0.8);
+        s.albedo = in.part == 1 ? (k == 1 ? float3(0.95, 0.72, 0.10) : c * 0.8) : c; s.gloss = 1.6; s.rough = 0.15; break; }
+    case 1: s.albedo = in.part == 1 ? mix(float3(0.62, 0.66, 0.70), float3(0.045), smoothstep(0.86, 0.96, z)) : float3(0.88, 0.89, 0.90); if (in.part == 1 && in.n.y < 0) s.albedo = mix(float3(0.85), float3(0.06), smoothstep(0.92, 1.0, z)); s.translucent = in.part == 1 ? 0.35 : 0; break;
+    case 2: {
+        float3 a = k == 0 ? float3(0.86, 0.055, 0.035) : k == 1 ? float3(0.02, 0.28, 0.78) : float3(0.06, 0.52, 0.10), b = k == 1 ? float3(0.98, 0.66, 0.03) : float3(0.98, 0.72, 0.04), c = k == 2 ? float3(0.90, 0.10, 0.06) : float3(0.03, 0.20, 0.72);
+        s.albedo = in.part == 1 ? mix(mix(a, b, smoothstep(0.22, 0.34, z)), c, smoothstep(0.46, 0.60, z)) : l.x < -0.45 ? mix(a, c, smoothstep(-0.6, -1.0, l.x)) : (k == 1 && l.y < 0) ? b : a; s.translucent = in.part == 1 ? 0.3 : 0; break; }
+    case 3: { float sp = 0.75 + 0.5 * vnoise(l * 26); s.albedo = in.part == 3 ? float3(0.12, 0.10, 0.08) : mix(float3(0.86, 0.85, 0.82), float3(0.36, 0.26, 0.17) * sp, smoothstep(-0.03, 0.05, l.y + (in.part == 1 ? 0.1 : 0.0))); if (in.part == 1) s.albedo = mix(s.albedo, float3(0.85), smoothstep(0.02, 0.0, abs(l.x + 0.10)) * 0.8); break; }
+    case 4: {
+        float2 q = float2(l.x, z); float r = length(q), edge = smoothstep(0.50, 0.66, r), spot = smoothstep(0.05, 0.035, length(q - float2(0.30, 0.46))) + smoothstep(0.04, 0.03, length(q - float2(0.38, 0.32)));
+        float3 a = h < 0.35 ? float3(0.02, 0.30, 0.95) : h < 0.6 ? float3(0.98, 0.40, 0.03) : h < 0.8 ? float3(0.97, 0.88, 0.16) : float3(0.93, 0.95, 0.90), dark = h < 0.8 ? float3(0.025, 0.018, 0.02) : float3(0.55, 0.62, 0.45);
+        float vein = smoothstep(0.93, 1.0, abs(sin(atan2(l.x, z + 0.01) * 5))) * 0.35;
+        s.albedo = in.part == 1 ? mix(mix(a, dark, saturate(edge + vein)), float3(0.95), saturate(spot) * edge) : float3(0.03); s.translucent = 0.65; s.gloss = h < 0.35 ? 0.6 : 0.2; s.rough = 0.3; break; }
+    case 5: s.albedo = in.part == 1 ? float3(0.55, 0.68, 0.72) : h < 0.5 ? float3(0.02, 0.42, 0.46) : float3(0.82, 0.10, 0.04); s.gloss = 2; s.rough = 0.12; s.translucent = in.part == 1 ? 0.8 : 0; break;
+    default: { float3 a = h < 0.55 ? float3(0.80, 0.19, 0.045) : h < 0.8 ? float3(0.74, 0.55, 0.36) : float3(0.12, 0.26, 0.42); s.albedo = a * (0.8 + 0.4 * vnoise(l * 13)) * (in.part == 3 ? 0.85 : 1.0); if (in.tone > 0.8 && in.part == 0) s.albedo = mix(s.albedo, float3(0.95, 0.72, 0.50), smoothstep(0.86, 1.02, l.x)); s.gloss = 0.9; s.rough = 0.22; }
+    }
+    float shut = underTrees(p, p.y > 14 ? 99 : 0, F, canopy), sh = shadowAt(p, n * 0.4, F, S, in.pos.xy);
+    if (max(abs(p.x - F.eye.x), abs(p.z - F.eye.z)) > F.cascade.w * 0.9) sh = 1;
+    Pixel o; o.color = float4(haze(light(s, p, n, v, sh, 1 - 0.80 * shut, U, sky), p, F, sky), 1); o.motion = motionOf(in.cur, in.old, F); return o;
 }

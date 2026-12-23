@@ -297,12 +297,13 @@ func stoneArch(seed: Int) -> Mesh {
 // MARK: - Scene
 
 /// Everything on the beach, ready for either the still renderer or the real-time one.
-struct BeachWorld { var land: Terrain, meshes: [Mesh], place: [Placement], groups: [String: Range<Int>] }
+struct BeachWorld { var land: Terrain, meshes: [Mesh], place: [Placement], groups: [String: Range<Int>], kinds: [Int: ObjectKind] = [:] }
 
 /// The real-time version draws ground and sea its own way, so it leaves those meshes empty.
 func beachWorld(groundMeshes: Bool) -> BeachWorld {
     mark("terrain")
     let land = Terrain(cache: out.appendingPathComponent("cache/beach-v2.bin"), kind: .beach)
+    if !groundMeshes { Jungle.shape(land) }
     mark("objects")
     var meshes = groundMeshes ? land.meshes() : [Mesh(), Mesh()], groups: [String: Range<Int>] = [:]
     var place = [Placement(mesh: 0, pos: .zero), Placement(mesh: 1, pos: .zero)]
@@ -366,16 +367,9 @@ func beachWorld(groundMeshes: Bool) -> BeachWorld {
         let s = 0.12 + 1.3 * powf(rng.next(), 4)
         put(rocks + Int(rng.next() * 3.99), p.x, p.y, rng.next() * 6.28, s, sink: s * 0.2)
     }
-    if !groundMeshes {
-        // Low plants beside the trail and in the clearing, which you now walk through.
-        for _ in 0..<26_000 {
-            let p = V2(rng.range(5, 75), rng.range(-165, -60)), t = Beach.trail(p), n = noise(V3(p.x / 5, 7, p.y / 5)), x = rng.next()
-            guard land.ground(p) > 3.4, t > 1.5 + 0.5 * n, Beach.open(p) < 5, x < 0.45 + 0.8 * n else { continue }
-            put(rng.next() < 0.13 ? ferns + Int(rng.next() * 2.99) : grass + Int(rng.next() * 3.99), p.x, p.y, rng.next() * 6.28, rng.range(0.3, 0.75))
-        }
-    }
     mark("\(count) trees placed")
-    return BeachWorld(land: land, meshes: meshes, place: place, groups: groups)
+    let world = BeachWorld(land: land, meshes: meshes, place: place, groups: groups)
+    return groundMeshes ? world : Jungle.grow(world)
 }
 
 func beachScene() {

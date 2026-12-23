@@ -21,6 +21,7 @@ Concept art
 
 Walking on the beach, in real time
 - cd concepts && swift run -c release concepts walk [--resolution 67]
-- Without a window: concepts walk shots|bench|check|movie|sound
+- Without a window: concepts walk shots|bench|check|shimmer|animals|replay|movie|sound
+- Playing writes a log to concepts/out/logs. replay redraws and times its slowest places
 - Add --seconds N to make the window walk by itself, print its frame rate and close. This
   needs an unlocked screen.
