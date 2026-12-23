@@ -12,6 +12,8 @@ enum Jungle {
     static let ring = V2(114, -89), ringRadius: Float = 10
     /// Set to the waterline when the land is shaped.
     nonisolated(unsafe) private(set) static var tidePools = V2(0, 0)
+    /// A shrub mound to take test pictures of.
+    nonisolated(unsafe) private(set) static var moundSpot: V2?
 
     /// Distance from a line of points, and how far along it, 0...1.
     static func near(_ line: [V2], _ p: V2) -> (d: Float, t: Float) {
@@ -118,15 +120,15 @@ enum Jungle {
         func limb(_ a: V3, _ d: V3, _ L: Float, _ R: Float, _ n: Int) {
             let bow = V3(r.range(-0.2, 0.2), r.range(0, 0.14), r.range(-0.2, 0.2)) * L, w = normalize(cross(d, V3(0.1, 1, 0))), up = cross(w, d)
             func c(_ t: Float) -> V3 { a + d * (L * t) + bow * sinf(t * 3.14) + V3(0, 0.06 * L * noise(V3(t * 3, off, 1)), 0) }
-            m.surface(18, 40, .drift, r.next()) { u, v in let b = u * 6.283, k = R * (1.05 - 0.72 * v) * (1 + 0.20 * noise(V3(cosf(b) * 1.6, sinf(b) * 1.6, v * L * 1.4 + off)) + 0.05 * cosf(b * 7)) * (v > 0.985 ? 0.05 : v < 0.01 ? 0.4 : 1); return c(v) + (w * cosf(b) + up * sinf(b)) * k }
+            m.surface(R > 0.05 ? 60 : 18, 40, .drift, r.next()) { u, v in let b = u * 6.283, k = R * (1.05 - 0.72 * v) * (1 + 0.20 * noise(V3(cosf(b) * 1.6, sinf(b) * 1.6, v * L * 1.4 + off)) + 0.05 * cosf(b * 7) + (R > 0.05 ? 0.045 * cosf(b * 13 + 3 * noise(V3(b, v * 8, off))) + 0.025 * cosf(b * 21 + 5 * noise(V3(b * 2, v * 11, off))) : 0)) * (v > 0.985 ? 0.05 : v < 0.01 ? 0.4 : 1); return c(v) + (w * cosf(b) + up * sinf(b)) * k }
             for _ in 0..<n { let t = r.range(0.25, 0.85), q = r.next() * 6.28; limb(c(t), normalize(d * 0.6 + w * cosf(q) + up * abs(sinf(q))), L * r.range(0.18, 0.4), R * 0.45, 0) }
         }
         limb(V3(-L / 2, R * 0.55, 0), V3(1, 0, 0), L, R, arms); return m
     }
     static func seaweed(seed: Int) -> Mesh {
         var r = RNG(seed), m = Mesh()
-        for _ in 0..<46 {
-            let a = r.next() * 6.28, q = r.next() * 6.28, R = 0.6 * r.next(), o = V3(cosf(q) * R * 1.5, 0.012, sinf(q) * R * 0.45), L = r.range(0.12, 0.42), s = r.next(), k = r.range(3, 9), w0 = r.range(0.006, 0.016)
+        for _ in 0..<150 {
+            let a = r.next() * 6.28, q = r.next() * 6.28, R = 0.42 * powf(r.next(), 1.6), o = V3(cosf(q) * R * 1.5, 0.008 + 0.05 * r.next() * (1 - R / 0.42), sinf(q) * R * 0.45), L = r.range(0.12, 0.42), s = r.next(), k = r.range(3, 9), w0 = r.range(0.006, 0.016)
             m.surface(2, 9, .weed, s) { u, v in let b = a + 0.8 * sinf(v * k); return o + V3(cosf(b), 0, sinf(b)) * (L * v) + V3(-sinf(b), 0, cosf(b)) * ((u - 0.5) * 2 * w0 * (1.1 - v)) + V3(0, 0.022 * abs(sinf(v * 7 + q)), 0) }
         }
         return m
@@ -216,6 +218,18 @@ enum Jungle {
         let shell = add("shells", (0..<4).map { one(shells(count: [26, 14, 40, 9][$0], seed: 140 + $0), 26) })
         let drift = add("driftwood", [(3.6, 0.17, 4, 1), (2.1, 0.09, 3, 2), (1.0, 0.035, 2, 3), (5.2, 0.27, 3, 4), (0.6, 0.02, 1, 5)].map { L, R, n, s in one(driftwood(length: L, radius: R, arms: n, seed: 150 + s), L > 2 ? 260 : 60, solid: R > 0.2) })
         let weed = add("seaweed", (0..<3).map { one(seaweed(seed: 160 + $0), 45) }), star = add("starfish", (0..<3).map { one(starfish(seed: 170 + $0), 30) })
+        let moundSize: [(R: Float, H: Float)] = [(2.3, 1.55), (1.7, 1.25), (2.9, 1.75), (1.15, 0.85)]
+        var beachMade = [Mesh](repeating: Mesh(), count: 18)
+        beachMade.withUnsafeMutableBufferPointer { b in nonisolated(unsafe) let b = b
+            DispatchQueue.concurrentPerform(iterations: 18) { i in b[i] = i < 12 ? BeachPlants.mound(radius: moundSize[i / 3].R, height: moundSize[i / 3].H, seed: 200 + i / 3, level: i % 3) : BeachPlants.smallTree(height: 2.6, seed: 210 + (i - 12) / 3, level: i % 3) }
+        }
+        let mounds = add("mounds", (0..<4).map { ObjectKind(lods: Array(beachMade[$0 * 3..<$0 * 3 + 3]), ends: [9, 26, 420], trunk: moundSize[$0].R * 0.82) })
+        let crooked = add("beach trees", (0..<2).map { ObjectKind(lods: Array(beachMade[12 + $0 * 3..<15 + $0 * 3]), ends: [9, 26, 420], trunk: 0.22) })
+        let seedlings = add("seedlings", (0..<3).map { one(BeachPlants.seedling(seed: 220 + $0), 40) })
+        let young = add("young palms", [(0.9, 0.1, 1), (1.7, 0.35, 2)].map { h, l, s in ObjectKind(lods: [palm(height: h, lean: l, seed: 230 + s, nuts: 0)], ends: [200], trunk: 0.2) })
+        let fans = add("fan palms", [2.4, 3.4].map { ObjectKind(lods: [BeachPlants.fanPalm(height: $0, seed: Int($0 * 100))], ends: [240], trunk: 0.16) })
+        let conches = add("conches", (0..<3).map { one(BeachPlants.conch(seed: 240 + $0), 45) })
+        let stumps = add("stumps", (0..<2).map { ObjectKind(lods: [BeachPlants.stump(seed: 250 + $0, level: 0), BeachPlants.stump(seed: 250 + $0, level: 1)], ends: [22, 400], solid: true) })
         let logs = add("logs", [(7, 0.42, 1), (4.2, 0.30, 2), (10, 0.62, 3)].map { L, R, s in one(fallenLog(length: L, radius: R, seed: 180 + s), 130, solid: true) })
 
         var r = RNG(4242)
@@ -275,25 +289,41 @@ enum Jungle {
         for k in 0..<9 where k != 6 { let a = Float(k) * 0.698 + 0.3; put(stones + 3 + k % 3, ring + V2(cosf(a), sinf(a)) * 6.2, r.range(0.9, 1.25), sink: k % 4 == 1 ? 1.5 : 0.35) }
 
         // MARK: Beach and dunes
+        // Shrub mounds stand in groups behind the beach, with gaps of open sand between them.
+        var taken = world.place.filter { palms..<palms + palmAt.count ~= $0.mesh || stones..<stones + 6 ~= $0.mesh || rocks..<rocks + 5 ~= $0.mesh }.map { (p: V2($0.pos.x, $0.pos.z), r: Float(1.0)) }
+        func room(_ p: V2, _ r: Float) -> Bool { !taken.contains { length($0.p - p) < $0.r + r } }
+        for _ in 0..<9_000 {
+            let p = V2(r.range(-90, 110), r.range(-228, 68)), d = Beach.inland(p), k = Int(r.next() * 4), s = r.range(0.75, 1.15), R = moundSize[min(k, 3)].R * s
+            guard d > 13.5 + R, d < 29, Beach.trail(p) > R + 2.2, length(p) > R + 7, stream(p).d > R + 1, field(p, 17, 130) > -0.05, room(p, R * 0.62) else { continue }
+            put(mounds + min(k, 3), p, s, sink: 0.06); taken.append((p, R * 0.75)); if moundSpot == nil && p.y < -34 && p.y > -80 { moundSpot = p }
+        }
+        let bushes = world.place.filter { mounds..<mounds + 4 ~= $0.mesh }.map { (p: V2($0.pos.x, $0.pos.z), r: moundSize[$0.mesh - mounds].R * $0.scale * 1.05) }
+        let low = [ferns..<ferns + 5, treeFerns..<treeFerns + 2, big..<big + 5, shrub..<shrub + 5, grass..<grass + 6, creepers..<creepers + 3, rocks..<rocks + 5]
+        world.place.removeAll { p in let q = V2(p.pos.x, p.pos.z); return Beach.inland(q) < 36 && low.contains { $0 ~= p.mesh } && bushes.contains { length($0.p - q) < $0.r + (shrub..<shrub + 5 ~= p.mesh ? 0.8 : 0) } }
+        for (n, first, kinds, lo, hi, gap) in [(16, crooked, 2, Float(12), Float(27), Float(1.6)), (24, young, 2, 10.5, 26, 1.3), (13, fans, 2, 13, 28, 1.2)] {
+            var left = n; for _ in 0..<4_000 where left > 0 { let p = V2(r.range(-90, 110), r.range(-228, 68)), d = Beach.inland(p); if d > lo && d < hi && Beach.trail(p) > 2.6 && length(p) > 7 && stream(p).d > 2 && room(p, gap) { put(pick(first, kinds), p, first == young ? r.range(0.30, 0.55) : r.range(0.8, 1.2), sink: 0.03); taken.append((p, gap)); left -= 1 } }
+        }
         for _ in 0..<170_000 {
-            let p = V2(r.range(-90, 110), r.range(-228, 68)), d = Beach.inland(p), x = r.next(), y = r.next(); guard d > 9, d < 31, Beach.trail(p) > 1.7, length(p) > 3.5, stream(p).d > 1.6 else { continue }
+            let p = V2(r.range(-90, 110), r.range(-228, 68)), d = Beach.inland(p), x = r.next(), y = r.next(); guard d > 9, d < 31, Beach.trail(p) > 1.7, length(p) > 3.5, stream(p).d > 1.6, room(p, 0) else { continue }
             // Grass gathers on the dune tops, in families of one sort.
             let dune = noise(V3(p.x / 8, 21, p.y / 11)), patch = field(p, 5.5, 80) + 0.9 * dune, sort = field(p, 13, 90)
             if patch > 0.02 && x < 0.62 * smooth(0.02, 0.55, patch) { put(y < 0.65 ? grass + (sort > 0.2 ? 1 : sort > -0.05 ? 0 : sort > -0.3 ? 3 : 5) : pick(grass, 6), p, r.range(0.45, 1.25)) }
             else if x < 0.004 { put(grass + 2, p, r.range(0.5, 1.1)) }
             else if x < 0.016 && field(p, 9, 100) > 0.30 && d > 11 { put(pick(creepers, 3), p, r.range(0.7, 1.3), sink: 0.0) }
-            else if x < 0.017 && d > 19 { put(shrub + 3, p, r.range(0.3, 0.9)) }
+            else if x < 0.026 && field(p, 6, 140) > 0.05 { put(pick(seedlings, 3), p, r.range(0.7, 1.4), sink: 0) }
         }
         for _ in 0..<60_000 {
             let p = V2(r.range(-90, 60), r.range(-228, 68)), d = Beach.inland(p); guard d > 0.6, d < 15, length(p) > 1.6, stream(p).d > 1.4 else { continue }
             // The last high tide drew a wandering line. Heavier things ride a little higher.
             let line = d - 6.4 - 1.5 * noise(V3(p.y / 11, 5, 0)) - 0.5 * noise(V3(p.y / 2.7, 8, 0)), x = r.next(), thick = field(p, 8, 110), far = length(p - V2(1.8, -15.5)) > 3
-            if abs(line) < 0.55 && x < 0.20 * smooth(-0.4, 0.4, thick) { put(pick(weed, 3), p, r.range(0.6, 1.3), sink: 0.0) }
+            if abs(line) < 0.55 && x < 0.012 * smooth(0.0, 0.5, thick) { put(pick(weed, 3), p, r.range(0.6, 1.3), sink: 0.0) }
             else if abs(line) < 0.8 && x < 0.30 { put(pick(shell, 4), p, r.range(0.8, 1.25), sink: 0.004) }
             else if x > 0.990 && line < 0 { put(shell + 3, p, r.range(0.8, 1.3), sink: 0.004) }
             else if abs(line - 0.8) < 1.0 && x > 0.962 && far { put(r.next() < 0.5 ? drift + 2 : drift + 4, p, r.range(0.7, 1.3), sink: 0.01) }
             else if abs(line - 2.2) < 1.5 && x > 0.9935 && far { put(pick(drift, 2), p, r.range(0.7, 1.15), sink: 0.03) }
         }
+        for _ in 0..<700 { let p = V2(r.range(-90, 60), r.range(-228, 68)), d = Beach.inland(p); if d > 5 && d < 12 && length(p) > 2.5 && r.next() < 0.10 { put(pick(conches, 3), p, r.range(0.7, 1.15), sink: 0.015) } }
+        put(conches, V2(2.6, -4.4), 1.1, sink: 0.012, angle: 0.6); put(stumps, V2(5.4, -17.5), 1.0, sink: 0.12, angle: 0.5); put(stumps + 1, V2(-1 + 9, -62), 1.15, sink: 0.14, angle: 2.2)
         put(drift + 3, V2(8.0, -33), 1.0, sink: 0.07, angle: 0.9); put(drift, V2(4.6, -9.5), 0.9, sink: 0.04, angle: 2.3)
         // Rocks at the waterline, holding still pools with starfish.
         let t = tidePools

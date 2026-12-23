@@ -59,6 +59,18 @@ static float cloudDensity(float3 p, int oct) {
     float shape = fbm(p * float3(0.00125, 0.0017, 0.00125), oct);
     return saturate((shape + cover - 0.10 - 0.42 * a * a) * 7) * smoothstep(0.0, 0.07, a);
 }
+// Cloud for the walk: torn, wispy edges, and a low bank along the horizon.
+static float walkCloud(float3 p, int oct) {
+    float a = (p.y - 1100) / 1000;
+    if (a < 0 || a > 1) return 0;
+    float far = smoothstep(9000.0, 24000.0, length(p.xz));
+    float cover = vnoise(float3(p.x * 0.00022 + 3.7, 2, p.z * 0.00022)) * mix(0.36, 0.10, far) + 0.34 * far * vnoise(float3(p.x * 0.00006, 9, p.z * 0.00006)) - mix(0.39, 0.265, far);
+    float shape = fbm(p * float3(0.00125, 0.0017, 0.00125), min(oct, 5));
+    if (far > 0) shape = mix(shape, fbm(p * float3(0.00042, 0.0012, 0.00042) + 3, min(oct, 6)), far);
+    float k = shape + cover - 0.10 - 0.42 * a * a;
+    if (oct > 5) { float q = fbm(p * 0.0062 + 7, 4); k -= (0.045 + 0.10 * a) * (0.35 + abs(q) * 2.2); }
+    return saturate(k * 6.5) * smoothstep(0.0, 0.07, a);
+}
 static float3 daySky(float3 d, constant Uniforms &U, uint seed) {
     float3 sun = U.keyDir.xyz;
     float c = saturate(dot(d, sun));
@@ -68,20 +80,22 @@ static float3 daySky(float3 d, constant Uniforms &U, uint seed) {
         float n = fbm(float3(d.x, d.y * 2.2, d.z) * 3.1 + 5, 5);
         return sky * (0.92 + 0.42 * n) + U.keyColor.rgb * (0.55 * pow(c, 60.0) + 0.9 * pow(c, 900.0));
     }
-    if (d.y < 0.018) return sky;
+    bool walk = U.pad1 > 0;
+    if (d.y < (walk ? 0.005 : 0.018)) return sky;
     float t0 = 1100 / d.y, t1 = 2100 / d.y, T = 1; float3 sum = 0;
-    const int N = 72; float dt = (t1 - t0) / N, t = t0 + dt * rnd(seed);
+    const int N = walk ? (d.y < 0.2 ? 200 : 110) : 72; float dt = (t1 - t0) / N, t = t0 + dt * rnd(seed);
     for (int i = 0; i < N && T > 0.02; i++, t += dt) {
         float3 p = d * t;
-        float k = cloudDensity(p, 6);
+        float k = walk ? walkCloud(p, 7) : cloudDensity(p, 6);
         if (k < 0.01) continue;
         float od = 0;
-        for (int j = 1; j <= 5; j++) od += cloudDensity(p + sun * (j * j * 14.0), 4) * (j * 28.0 - 14.0);
+        for (int j = 1; j <= 5; j++) od += (walk ? walkCloud(p + sun * (j * j * 14.0), 4) : cloudDensity(p + sun * (j * j * 14.0), 4)) * (j * 28.0 - 14.0);
         float lit = exp(-od * 0.011) * 0.8 + exp(-od * 0.0025) * 0.2;
-        float3 light = U.keyColor.rgb * lit * (0.62 + 0.5 * pow(c, 6.0)) + U.zenith.rgb * 0.55 + U.horizon.rgb * 0.22;
+        float3 light = U.keyColor.rgb * lit * ((walk ? 0.76 : 0.62) + 0.5 * pow(c, 6.0)) + (U.zenith.rgb * 0.55 + U.horizon.rgb * 0.22) * (walk ? 0.80 + 0.60 * saturate((p.y - 1100) / 700) : 1.0);
         float a = 1 - exp(-k * 0.016 * min(dt, 90.0));
         sum += T * a * light; T *= 1 - a;
     }
+    if (walk) return mix(sky, sum + T * sky, exp(-t0 * 0.000010) * smoothstep(0.005, 0.022, d.y));
     return mix(sky, sum + T * sky, exp(-t0 * 0.000035) * smoothstep(0.018, 0.05, d.y));
 }
 

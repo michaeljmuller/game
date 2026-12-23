@@ -360,3 +360,12 @@ LESSONS FROM THE FIRST WALK
 - Running lengthens the stride. The pace of footsteps rises only a little.
 - Wind must be visible, as gusts that move through the trees.
 - Avoid even scattering. Plants grow in groups, with thickets, glades and rare giant trees.
+
+THE BEACH, FROM REFERENCE PHOTOS
+- Pale, fine sand: smooth and firm by the water, soft and trodden higher up.
+- The sea changes color with depth: clear over sand, pale green, turquoise, then a deep blue
+  line at the horizon. Sand bars, grass beds and cloud shadows break it into uneven bands.
+- Glossy shrub mounds with gaps of open sand between them. Old ones become small crooked trees.
+- Seaweed is an occasional clump, never a line along the beach.
+- Clouds have bright, torn edges and blue-gray undersides, with a low row at the horizon.
+- Low plants hardly move in the wind. Movement grows with height.

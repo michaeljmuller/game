@@ -78,7 +78,7 @@ enum Beach {
 
 // MARK: - Plants and wreck
 
-func palm(height H: Float, lean: Float, seed: Int) -> Mesh {
+func palm(height H: Float, lean: Float, seed: Int, nuts: Int = 7) -> Mesh {
     var r = RNG(seed), m = Mesh()
     func trunk(_ t: Float) -> V3 { V3(lean * powf(t, 1.7), H * (t - 0.05 * abs(lean) / H * t * t), 0.25 * sinf(t * 3)) }
     let n = 90
@@ -108,7 +108,7 @@ func palm(height H: Float, lean: Float, seed: Int) -> Mesh {
             }
         }
     }
-    for _ in 0..<7 {
+    for _ in 0..<nuts {
         let a = r.next() * 6.28, c = top + V3(cosf(a) * 0.24, -0.22 - r.next() * 0.14, sinf(a) * 0.24)
         m.surface(14, 8, .bark, 0.4) { u, v in c + V3(sinf(v * .pi) * cosf(u * 6.2832) * 0.12, cosf(v * .pi) * 0.145, sinf(v * .pi) * sinf(u * 6.2832) * 0.12) }
     }

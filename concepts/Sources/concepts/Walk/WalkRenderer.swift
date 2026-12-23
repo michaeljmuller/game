@@ -177,7 +177,7 @@ final class WalkRenderer {
 
     private func loadObjects(_ world: BeachWorld) {
         let src = world.kinds
-        for n in ["shrubs", "trees"] { for (k, i) in world.groups[n]!.enumerated() where src[i]!.lods.count > 2 { detail.append(("\(n) \(k + 1)", src[i]!.lods)) } }
+        for n in ["shrubs", "trees", "mounds", "beach trees"] { for (k, i) in world.groups[n]!.enumerated() where src[i]!.lods.count > 2 { detail.append(("\(n) \(k + 1)", src[i]!.lods)) } }
         var meshes: [Mesh] = [], kinds: [KindData] = [], kindOf: [Int: Int] = [:], layers: [UInt32] = [], cardKinds: [(Int, Mesh)] = []
         var counts = [Int: Int](); for p in world.place { counts[p.mesh, default: 0] += 1 }
         var quad = Mesh()
@@ -271,9 +271,9 @@ final class WalkRenderer {
     }
 
     private func bakeSky() {
-        look.day = 1; look.groundTint = SIMD4(1, 1, 1, 0); look.pad0 = 1      // the station is not parked in this sky
+        look.day = 1; look.groundTint = SIMD4(1, 1, 1, 0); look.pad0 = 1; look.pad1 = 1      // the station is not parked in this sky
         look.keyDir = SIMD4(normalize(V3(-0.72, 0.62, 0.42)), 0); look.keyColor = SIMD4(2.55, 2.28, 1.86, 0)
-        look.zenith = SIMD4(0.035, 0.150, 0.60, 0); look.horizon = SIMD4(0.40, 0.68, 0.98, 0)
+        look.zenith = SIMD4(0.014, 0.108, 0.52, 0); look.horizon = SIMD4(0.34, 0.62, 0.95, 0)
         look.exposure = 0.66; look.contrast = 0.22; look.bloom = 0.05; look.peak = 1
         sky = texture(8192, 2048, .rgba16Float, mips: true)
         for strip in Swift.stride(from: 0, to: 2048, by: 256) {
@@ -393,7 +393,7 @@ final class WalkRenderer {
         p.depthAttachment.texture = depth; p.depthAttachment.loadAction = .clear; p.depthAttachment.clearDepth = 0; p.depthAttachment.storeAction = .store; timeStage(p, "world")
         let e = cb.makeRenderCommandEncoder(descriptor: p)!
         e.setDepthStencilState(depthOn); e.setVertexBytes(&F, length: FS, index: 0); e.setFragmentBytes(&F, length: FS, index: 0); e.setFragmentBytes(&U, length: US, index: 1)
-        e.setFragmentTexture(sky, index: 4); e.setFragmentTexture(shadowMap, index: 5); e.setFragmentTexture(canopy, index: 6)
+        e.setFragmentTexture(sky, index: 4); e.setFragmentTexture(shadowMap, index: 5); e.setFragmentTexture(canopy, index: 6); e.setFragmentTexture(nearN, index: 2)
         e.setVertexBuffer(vb, offset: 0, index: 1); e.setVertexBuffer(placed, offset: 0, index: 2); e.setVertexBuffer(idBuf, offset: 0, index: 3); e.setVertexBuffer(kindBuf, offset: 0, index: 4); e.setVertexBuffer(layerBuf, offset: 0, index: 5)
         for (card, fading) in [(false, false), (false, true), (true, false), (true, true)] {
             e.setRenderPipelineState(render[(card ? "card" : "obj") + (fading ? " fading" : "")]!)
