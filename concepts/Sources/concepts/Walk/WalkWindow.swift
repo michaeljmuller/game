@@ -52,25 +52,25 @@ import simd
         }
     }
     @objc func tick(_ link: CADisplayLink) {
-        let now = link.timestamp; if start == 0 { start = now; last = now; since = now; sound.start(); openLog() }
-        let gap = now - last, dt = Float(min(max(gap, 0.001), 0.05)); last = now; let T = Float(now - start)
+        let now = link.timestamp; if start == 0 { start = now; last = now; since = now; sound.start(); openLog(); if recording { r.record = FrameRecorder(); r.profile = true } }
+        let gap = now - last, dt = Float(min(max(gap, 0.001), 0.05)); last = now; let T = Float(now - start); r.record?.begin(link.timestamp, T)
         worstGap = max(worstGap, gap); if seconds > 0 && T > 2 { gaps.append(gap) }
         func on(_ k: UInt16...) -> Float { k.contains { keys.contains($0) } ? 1 : 0 }
         walker.forward = on(13, 126) - on(1, 125); walker.side = on(2, 124) - on(0, 123)
         if seconds > 0 { walker.autopilot(dt) }
         walker.update(dt)
-        let cam = walker.camera(dt); r.life?.update(dt, player: cam.eye)
+        let cam = walker.camera(dt); r.record?.mark(.move); r.life?.update(dt, player: cam.eye); r.record?.mark(.animals)
         let k = pixelScale(), size = CGSize(width: (bounds.width * k).rounded(), height: (bounds.height * k).rounded())
         if tickNo % 12 == 0 {
             sound.listen(at: V2(cam.eye.x, cam.eye.z), ground: r.ground)
         }
-        if heard != walker.steps { heard = walker.steps; sound.step(wet: walker.wet) }
+        if heard != walker.steps { heard = walker.steps; sound.step(wet: walker.wet) }; r.record?.mark(.sound)
         tickNo += 1; count += 1
-        if now - since > 1 { window?.title = String(format: "Island   %.0f frames a second   %.1f ms   %.0f%% of %.0f x %.0f", Double(count) / (now - since), r.gpuMs, scale * 100, size.width, size.height); writeLog(cam, T, Double(count) / (now - since), size); count = 0; since = now }
-        guard size.width > 64, size.height > 64, window?.occlusionState.contains(.visible) == true else { return }
+        if now - since > 1 { window?.title = String(format: "Island   %.0f frames a second   %.1f ms   %.0f%% of %.0f x %.0f", Double(count) / (now - since), r.gpuMs, scale * 100, size.width, size.height); writeLog(cam, T, Double(count) / (now - since), size); count = 0; since = now }; r.record?.view(cam, size, scale); r.record?.mark(.notes)
+        guard size.width > 64, size.height > 64, window?.occlusionState.contains(.visible) == true else { r.record?.skip(); return }
         if metal.drawableSize != size { metal.drawableSize = size }
         r.resize(Int(size.width), Int(size.height), scale: scale)
-        guard let d = metal.nextDrawable() else { return }
+        guard let d = metal.nextDrawable() else { return }; r.record?.mark(.drawable)
         r.draw(cam, time: T, into: d.texture, present: d, peak: Float(max(1, min(window?.screen?.maximumExtendedDynamicRangeColorComponentValue ?? 1, 6))))
         if seconds > 0 && T > Float(seconds) { finish(size) }
     }

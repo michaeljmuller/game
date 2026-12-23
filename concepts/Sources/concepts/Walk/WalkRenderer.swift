@@ -60,11 +60,14 @@ final class WalkRenderer {
     /// Set to time each drawing stage separately. Only for scripted runs.
     var profile = false
     private(set) var stageMs: [String: Double] = [:]
-    private var samples: MTLCounterSampleBuffer?, stageNames: [String] = []
+    private var sampleSets: [MTLCounterSampleBuffer] = [], stageNames: [String] = []
+    private var samples: MTLCounterSampleBuffer? { sampleSets.isEmpty ? nil : sampleSets[frameNo % 3] }
+    /// Notes what each frame did, so slow ones can be explained later. Nil in scripted runs and with --no-record.
+    var record: FrameRecorder?
     private func stage(_ name: String) -> Int? {
         guard profile else { return nil }
-        if samples == nil, dev.supportsCounterSampling(.atStageBoundary), let set = dev.counterSets?.first(where: { $0.name == MTLCommonCounterSet.timestamp.rawValue }) {
-            let d = MTLCounterSampleBufferDescriptor(); d.counterSet = set; d.storageMode = .shared; d.sampleCount = 64; samples = try? dev.makeCounterSampleBuffer(descriptor: d)
+        if sampleSets.isEmpty, dev.supportsCounterSampling(.atStageBoundary), let set = dev.counterSets?.first(where: { $0.name == MTLCommonCounterSet.timestamp.rawValue }) {
+            let d = MTLCounterSampleBufferDescriptor(); d.counterSet = set; d.storageMode = .shared; d.sampleCount = 64; let made = (0..<3).compactMap { _ in try? dev.makeCounterSampleBuffer(descriptor: d) }; if made.count == 3 { sampleSets = made }
         }
         guard samples != nil, stageNames.count < 32 else { return nil }
         stageNames.append(name); return (stageNames.count - 1) * 2
@@ -74,10 +77,9 @@ final class WalkRenderer {
         let a = p.sampleBufferAttachments[0]!; a.sampleBuffer = samples; a.startOfVertexSampleIndex = i; a.endOfFragmentSampleIndex = i + 1
         a.endOfVertexSampleIndex = MTLCounterDontSample; a.startOfFragmentSampleIndex = MTLCounterDontSample
     }
-    private func collect() {
-        guard profile, let b = samples, let d = try? b.resolveCounterRange(0..<stageNames.count * 2) else { return }
-        d.withUnsafeBytes { p in let t = p.bindMemory(to: UInt64.self); for (i, n) in stageNames.enumerated() { stageMs[n, default: 0] += Double(t[i * 2 + 1] &- t[i * 2]) / 1e6 } }
-        stageNames = []
+    private static func resolve(_ b: MTLCounterSampleBuffer?, _ names: [String]) -> [String: Double] {
+        guard let b, !names.isEmpty, let d = try? b.resolveCounterRange(0..<names.count * 2) else { return [:] }
+        return d.withUnsafeBytes { p in let t = p.bindMemory(to: UInt64.self); return Dictionary(names.enumerated().map { ($1, t[$0 * 2 + 1] > t[$0 * 2] ? Double(t[$0 * 2 + 1] - t[$0 * 2]) / 1e6 : 0) }, uniquingKeysWith: +) }
     }
     /// Objects drawn in the last frame, by view (0 is the camera, the rest are shadows), as thousands of triangles.
     /// The sorts of object that draw the most triangles in the last frame, as "name, detail level, thousands, of which blending".
@@ -427,7 +429,7 @@ final class WalkRenderer {
     /// Waits until every frame so far is complete.
     func finish() { for _ in 0..<2 { frames.wait() }; for _ in 0..<2 { frames.signal() } }
     func draw(_ cam: Camera, time: Float, into target: MTLTexture, present: MTLDrawable? = nil, peak: Float = 1) {
-        frames.wait()
+        frames.wait(); record?.mark(.queue); stageNames = []
         let near: Float = 0.06, f = 1 / tanf(cam.fov / 2 * .pi / 180), aspect = Float(w) / Float(h)
         let fwd = V3(sinf(cam.yaw) * cosf(cam.pitch), sinf(cam.pitch), -cosf(cam.yaw) * cosf(cam.pitch)), right = V3(cosf(cam.yaw), 0, sinf(cam.yaw)), up = cross(right, fwd)
         let view = M4(rows: [SIMD4(right, -dot(right, cam.eye)), SIMD4(up, -dot(up, cam.eye)), SIMD4(-fwd, dot(fwd, cam.eye)), SIMD4(0, 0, 0, 1)])
@@ -462,7 +464,9 @@ final class WalkRenderer {
         for v in 0..<Self.views { for (s, q) in slots.enumerated() {
             let k = (v * S + s) * 5; ap[k] = q.count; ap[k + 1] = 0; ap[k + 2] = q.start; ap[k + 3] = UInt32(bitPattern: q.base); ap[k + 4] = slotBase[v * S + s]
         } }
-        let ce = cb.makeComputeCommandEncoder()!
+        let cp = MTLComputePassDescriptor()
+        if let i = stage("choose") { let a = cp.sampleBufferAttachments[0]!; a.sampleBuffer = samples; a.startOfEncoderSampleIndex = i; a.endOfEncoderSampleIndex = i + 1 }
+        let ce = cb.makeComputeCommandEncoder(descriptor: cp)!
         ce.setComputePipelineState(compute["cull"]!); ce.setBuffer(placed, offset: 0, index: 0); ce.setBuffer(kindBuf, offset: 0, index: 1); ce.setBuffer(args, offset: 0, index: 3); ce.setBuffer(idBuf, offset: 0, index: 4)
         func cull(_ c: CullData) { var c = c; c.count = UInt32(placedCount); ce.setBytes(&c, length: MemoryLayout<CullData>.stride, index: 2); ce.dispatchThreads(MTLSize(width: placedCount, height: 1, depth: 1), threadsPerThreadgroup: MTLSize(width: 64, height: 1, depth: 1)) }
         cull(CullData(plane: Self.planes(plain, far: false), eye: SIMD4(cam.eye, 0), lodScale: detailScale, fadeSlot: UInt32(5 * S)))
@@ -533,16 +537,23 @@ final class WalkRenderer {
         fe.setRenderPipelineState(render["finish"]!); for (i, t) in [final, small[1], small[3]].enumerated() { fe.setFragmentTexture(t, index: i) }
         fe.setFragmentBytes(&U, length: US, index: 0); fe.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: 3); fe.endEncoding()
         if let present { cb.present(present) }
+        let note = record, number = note?.number ?? 0, set = samples, names = stageNames, asked = CACurrentMediaTime()
         cb.addCompletedHandler { [self] b in
             if let err = b.error { print("GPU error: \(err)") }
             let ms = (b.gpuEndTime - b.gpuStartTime) * 1000
             DispatchQueue.main.async { self.worstMs = max(self.worstMs, ms); self.gpuMs = self.gpuMs == 0 ? ms : self.gpuMs * 0.95 + ms * 0.05 }
+            if let note {
+                let times = Self.resolve(set, names), a = args.contents().assumingMemoryBound(to: UInt32.self); var seen = 0, shadowed = 0
+                for k in 0..<Self.views * S { let n = Int(a[k * 5]) * Int(a[k * 5 + 1]) / 3; if k < S || k >= 5 * S { seen += n } else { shadowed += n } }
+                let late = (b.gpuStartTime - asked) * 1000; DispatchQueue.main.async { note.finished(number, gpu: ms, delay: late, stages: times, seen: seen / 1000, shadowed: shadowed / 1000) }
+            }
             timings.append(ms); if timings.count > 4000 { timings.removeFirst(2000) }
             frames.signal()
         }
         cb.commit()
         prevPlain = plain; prevTime = time; prevEye = cam.eye; frameNo += 1
-        if present == nil { cb.waitUntilCompleted(); collect() }
+        record?.mark(.encode)
+        if present == nil { cb.waitUntilCompleted(); if profile { for (n, t) in Self.resolve(set, names) { stageMs[n, default: 0] += t } } }
     }
     func cut() { prevPlain = nil }
     func target(_ W: Int, _ H: Int) -> MTLTexture {

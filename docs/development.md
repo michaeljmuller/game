@@ -47,6 +47,7 @@ The other important files are:
 
 - `Walk/WalkRenderer.swift` draws each frame.
 - `Walk/WalkWindow.swift` opens the window and reads the keyboard and mouse.
+- `Walk/SlowFrames.swift` records slow frames and finds the reason for them.
 - `Walk/WalkMode.swift` runs the scripted commands below.
 - `Shaders/walk.metal` holds the colors, light, wind, sand and sea of the game.
   Shaders are small programs that run on the graphics chip.
@@ -74,8 +75,9 @@ Run each command from the `concepts` folder, after
 - `walk bench` measures the drawing time for each frame. Close the game first,
   because a second copy makes the result too high.
 - `walk shimmer` measures the flicker of distant water.
-- `walk trees` looks at the same trees from 14 to 420 metres away, and makes sure that
-  their brightness stays the same.
+- `walk trees` looks at the same trees from 14 to 420 metres away, from the sunny side
+  and from the shady side. It makes sure that their brightness stays nearly the same. The
+  limit is wider on the shady side.
 - `walk cost` measures how much time each part of the picture takes, and lists the objects
   with the most triangles. It hides most of the effect of other programs, so it is the best
   way to compare two versions. `walk cost total` measures only the whole picture.
@@ -86,6 +88,7 @@ Run each command from the `concepts` folder, after
 - `walk sound` tests the sound without playing it.
 - `walk movie` records a walk with sound.
 - `walk replay` draws the slowest places from the last play session again.
+- `walk slow` explains the slow frames of the last play session. See the next section.
 - `walk here` draws the last view from the last play session again. Claude Code uses
   it to see what a player sees.
 - `walk --seconds 24` opens a window, walks by itself and prints the frame rate.
@@ -94,6 +97,24 @@ Run each command from the `concepts` folder, after
 Pictures, movies and play logs go to `concepts/out`. Git does not track that folder.
 
 Every line of `walk check` must say `ok`.
+
+## Find out why a frame was slow
+
+The game records every frame that lasted longer than 20 ms while a window is open. A
+frame at 60 frames a second lasts 16.7 ms. To see the reasons, play first, then run:
+
+    swift run -c release concepts walk slow
+
+The report counts the reasons and lists the ten worst frames, with the time, the place
+and the work that took longer than usual. It also draws the worst places again.
+
+The recording itself takes some time. To play without it, start the game with:
+
+    swift run -c release concepts walk --no-record
+
+No new build is necessary. All of the recording is in `Walk/SlowFrames.swift`, and the
+rest of the game skips it when it is off. The recordings are the `slow-` files in
+`concepts/out/logs`. They stay on the Mac.
 
 ## Still pictures
 
