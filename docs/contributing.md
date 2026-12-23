@@ -86,8 +86,10 @@ characters, stories, art, music or maps.
 - The Vanishing of Ethan Carter: its realistic look and atmosphere, in place of
   the low-resolution style that is common in small games. Its brownish tint is
   the part to leave out. Mike wants vivid color and bright HDR light.
-- Steve Troughton-Smith's experiments: very small games for Apple devices, made
-  without a game engine.
+- Steve Troughton-Smith's experiments: very small games in Swift, made with an AI
+  agent and without a game engine. The demos are at
+  https://mastodon.social/@stroughtonsmith and the main threads are listed at the
+  end of design.md.
 
 The player also starts by punching trees, a tradition of survival games that
 Mike wants to keep.

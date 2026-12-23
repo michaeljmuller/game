@@ -385,3 +385,29 @@ THE BEACH, FROM REFERENCE PHOTOS
 - Seaweed is an occasional clump, never a line along the beach.
 - Clouds have bright, torn edges and blue-gray undersides, with a low row at the horizon.
 - Low plants hardly move in the wind. Movement grows with height.
+
+
+STEVE TROUGHTON-SMITH'S DEMO THREADS
+
+These public Mastodon threads show games that an AI agent wrote, with no game engine. They
+show what is possible. Take techniques and ambition from them, not content. Listed in
+December 2026, newest first. All of the posts are at https://mastodon.social/@stroughtonsmith
+
+- Dense foliage and a real landmark. Mike pointed to this one for its mood:
+  https://mastodon.social/@stroughtonsmith/117827890222683474
+- Open world, with detail at a distance:
+  https://mastodon.social/@stroughtonsmith/117821344744205429
+- Chess, mahjong and solitaire, which also run on iPad:
+  https://mastodon.social/@stroughtonsmith/117820163663400523
+- A project with its prompts and each revision, useful for learning how to direct an agent:
+  https://mastodon.social/@stroughtonsmith/117819353154505025
+- Stargate scene:
+  https://mastodon.social/@stroughtonsmith/117816499474879632
+- Shooter set inside the human body:
+  https://mastodon.social/@stroughtonsmith/117809933269584737
+- Kart game, from the first pass to later ones:
+  https://mastodon.social/@stroughtonsmith/117808246846656680
+- Game levels made from a concept image:
+  https://mastodon.social/@stroughtonsmith/117796139741821426
+- City builder:
+  https://mastodon.social/@stroughtonsmith/117778769321200244
