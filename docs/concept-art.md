@@ -1,7 +1,8 @@
 # Concept art
 
 The still pictures that set the look of each region. The reasons behind the look
-are in design.md. Only the beach can be explored in the game so far.
+are in design.md. How the regions fit together is in contributing.md. Only the
+beach can be explored in the game so far.
 
 Each picture is in the `concept-art` folder in two versions. The `.jpg` file is
 small, and coding agents can read it. The `.heic` file has the full size of
@@ -28,6 +29,24 @@ Code generates every picture. Run these commands from the `concepts` folder:
     swift run -c release concepts desert
     swift run -c release concepts aurora --variation 3
 
-The new pictures go to `concepts/out`. To replace a picture here, copy it from
-there. The code for each region is in `BeachScene.swift`, `ValleyScene.swift`,
+Each command takes less than a minute after the build, on an M5 Max. It writes a
+`.png` and a `.heic` file for each picture to `concepts/out`. The names there are
+different from the names in this folder:
+
+    beach-1-morning       beach-morning
+    beach-2-golden        beach-golden
+    valley-1-burning      valley-burning
+    valley-2-healed       valley-healed
+    desert-1-afternoon    desert-afternoon
+    desert-2-milkyway     desert-milky-way
+    aurora-3-moonlit      peak-moonlit
+
+To replace a picture here, copy the `.heic` file and make the `.jpg` file from the
+`.png` file. For example, from the `concepts` folder:
+
+    cp out/beach-1-morning.heic ../docs/concept-art/beach-morning.heic
+    sips -s format jpeg -s formatOptions 85 -Z 1920 out/beach-1-morning.png \
+        --out ../docs/concept-art/beach-morning.jpg
+
+The code for each region is in `BeachScene.swift`, `ValleyScene.swift`,
 `DesertScene.swift` and `AuroraScene.swift`, in `concepts/Sources/concepts`.
