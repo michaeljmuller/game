@@ -18,3 +18,9 @@ Rules
 Concept art
 - cd concepts && swift run -c release concepts aurora|beach|valley|desert [--variation N]
 - Images are written to concepts/out, which is not tracked.
+
+Walking on the beach, in real time
+- cd concepts && swift run -c release concepts walk [--resolution 67]
+- Without a window: concepts walk shots|bench|check|movie|sound
+- Add --seconds N to make the window walk by itself, print its frame rate and close. This
+  needs an unlocked screen.

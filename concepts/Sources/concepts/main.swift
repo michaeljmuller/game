@@ -7,9 +7,9 @@ func option(_ name: String, _ fallback: Int) -> Int {
     guard let k = args.firstIndex(of: "--" + name), k + 1 < args.count, let v = Int(args[k + 1]), v > 0 else { return fallback }
     args.removeSubrange(k...(k + 1)); return v
 }
-let width = option("width", 5120), height = option("height", 2160), spp = option("samples", 128), only = option("variation", 0)
-guard args == ["aurora"] || args == ["beach"] || args == ["valley"] || args == ["desert"] else {
-    fail("Usage: concepts aurora|beach|valley|desert [--width 5120] [--height 2160] [--samples 128] [--variation 1-3]")
+let width = option("width", 5120), height = option("height", 2160), spp = option("samples", 128), only = option("variation", 0), resolution = option("resolution", 67), seconds = option("seconds", 0)
+guard args == ["aurora"] || args == ["beach"] || args == ["valley"] || args == ["desert"] || args.first == "walk" else {
+    fail("Usage: concepts aurora|beach|valley|desert|walk [--width 5120] [--height 2160] [--samples 128] [--variation 1-3]")
 }
 
 let out = URL(fileURLWithPath: "out")
@@ -22,6 +22,7 @@ switch args.first {
 case "aurora": auroraScene()
 case "valley": valleyScene()
 case "desert": desertScene()
+case "walk": walkMode()
 default: beachScene()
 }
 mark("done")

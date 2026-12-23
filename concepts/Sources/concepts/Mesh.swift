@@ -87,12 +87,12 @@ struct Mesh {
 
 // MARK: - Generated props
 
-func boulder(seed: Int) -> Mesh {
+func boulder(seed: Int, detail: Int = 80) -> Mesh {
     var m = Mesh(), r = RNG(seed)
     let off = V3(r.next(), r.next(), r.next()) * 80
     // A few cutting planes give angular, broken faces instead of a smooth blob.
     let cuts = (0..<9).map { _ in (normalize(V3(r.range(-1, 1), r.range(-0.6, 1), r.range(-1, 1))), r.range(0.55, 0.85)) }
-    m.surface(160, 80, .rock, r.next()) { a, b in
+    m.surface(detail * 2, detail, .rock, r.next()) { a, b in
         let th = a * 2 * .pi, ph = b * .pi
         let d = V3(sinf(ph) * cosf(th), cosf(ph), sinf(ph) * sinf(th))
         var rad: Float = 1

@@ -155,6 +155,11 @@ final class Terrain {
         let inside = l.x > 24 && l.y > 24 && l.x < patchSize - 24 && l.y < patchSize - 24
         return inside ? detailed(p) : height(p)
     }
+    /// Fine height near the start, blended to the coarse height at the patch border so the two meet.
+    func drawnHeight(_ q: V2) -> Float {
+        let l = (q - patchMin) / patchSize, e = min(min(l.x, l.y), min(1 - l.x, 1 - l.y))
+        return e <= 0 ? height(q) : mix(height(q), detailed(q), smooth(0, 0.08, e)) - 0.05 * (1 - smooth(0, 0.02, e))
+    }
     func slopeUp(_ p: V2) -> Float {
         let e = cell
         let dx = height(p + V2(e, 0)) - height(p - V2(e, 0)), dz = height(p + V2(0, e)) - height(p - V2(0, e))
@@ -192,12 +197,7 @@ final class Terrain {
         }
         let far = grid(n, origin, cell, skipPatch: true) { self.height($0) }
         let P = patchCells
-        let near = grid(P, patchMin, patchSize / Float(P - 1), skipPatch: false) { q in
-            // Blend to the coarse height at the patch border so the two meshes meet.
-            let l = (q - self.patchMin) / self.patchSize
-            let e = min(min(l.x, l.y), min(1 - l.x, 1 - l.y))
-            return mix(self.height(q), self.detailed(q), smooth(0.0, 0.08, e)) - 0.05 * (1 - smooth(0, 0.02, e))
-        }
+        let near = grid(P, patchMin, patchSize / Float(P - 1), skipPatch: false) { self.drawnHeight($0) }
         return [far, near]
     }
 }

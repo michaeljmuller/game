@@ -239,7 +239,7 @@ static float3 skyColor(float3 d, texture2d<float> sky, bool sharp, constant Unif
         m = moon(d, normalize(float3(0.425, 0.315, -1)), 0.0080, U.keyDir.xyz, float3(0.28, 0.29, 0.30));
         a += m.rgb * m.a * 0.30 * clear;
         m = station(d, normalize(float3(-0.17, 0.40, -1)), 0.030);
-        a += min(m.rgb, 1.2) * m.a * 0.17 * clear * (U.valley > 0 || U.desert > 0 ? 0 : 1);
+        a += min(m.rgb, 1.2) * m.a * 0.17 * clear * (U.valley > 0 || U.desert > 0 || U.pad0 > 0 ? 0 : 1);
         float s = dot(d, U.keyDir.xyz);
         return a + U.keyColor.rgb * 26 * smoothstep(0.99955, 0.99985, s);
     }

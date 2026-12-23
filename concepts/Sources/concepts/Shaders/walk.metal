@@ -1,0 +1,403 @@
+// Real-time renderer. Joined to scene.metal when loaded, so it shares noise, sky and materials.
+// No ray tracing is used here.
+
+struct Frame {
+    float4x4 viewProj, prevViewProj, invViewProj;       // unjittered, except viewProj which is jittered
+    float4x4 plainViewProj;
+    float4x4 shadow[4];
+    float4 eye;                                         // w = time in seconds
+    float4 prev;                                        // w = previous time
+    float4 size;                                        // width, height, near plane, frame number
+    float4 cascade;                                     // half widths of the shadow areas
+    float4 patchBox, farBox, canopyBox;                 // min x, min z, 1/size, texture width
+};
+struct Kind { float4 lodEnd; uint firstSlot, lods; float radius, midY; };
+struct Placed { packed_float3 pos; float angle, scale, shade; uint kind, pad; };
+struct CullView { float4 plane[5]; float4 eye; uint count, firstSlot, minLod; float reach; float shadowPass, lodScale, pad1, pad2; };
+struct DrawArgs { uint indexCount; atomic_uint instanceCount; uint indexStart; int baseVertex; uint baseInstance; };
+
+constexpr sampler linClamp(filter::linear, mip_filter::linear, address::clamp_to_edge, max_anisotropy(4));
+constexpr sampler bilinear(filter::linear, address::clamp_to_edge);
+constexpr sampler shadowS(filter::linear, address::clamp_to_edge, compare_func::less_equal);
+
+// ---------- choosing what to draw ----------
+kernel void cull(device const Placed *P [[buffer(0)]], device const Kind *K [[buffer(1)]], constant CullView &C [[buffer(2)]],
+                 device DrawArgs *args [[buffer(3)]], device uint *ids [[buffer(4)]], uint i [[thread_position_in_grid]]) {
+    Placed p = P[i]; Kind k = K[p.kind];
+    float r = k.radius * p.scale;
+    float3 c = float3(p.pos) + float3(0, k.midY * p.scale, 0);
+    for (int j = 0; j < 5; j++) if (dot(C.plane[j], float4(c, 1)) < -r) return;
+    float d = length(c - C.eye.xyz);
+    if (C.shadowPass > 0) { if (d > C.reach + r) return; }
+    // Vary the switching distance per object, so detail never changes in a visible ring.
+    float v = d * C.lodScale * (0.88 + 0.24 * fract(p.shade * 17.3)) / max(p.scale, 0.35);
+    uint lod = 0;
+    while (lod < k.lods && v > k.lodEnd[lod]) lod++;
+    lod = max(lod, min(C.minLod, k.lods - 1));
+    if (lod >= k.lods) return;
+    uint slot = C.firstSlot + k.firstSlot + lod;
+    uint n = atomic_fetch_add_explicit(&args[slot].instanceCount, 1, memory_order_relaxed);
+    ids[args[slot].baseInstance + n] = i;
+}
+
+// ---------- ground ----------
+static float heightAt(texture2d<float> t, float4 box, float2 p) {
+    float2 g = (p - box.xy) * box.z * (box.w - 1);
+    g = clamp(g, 0.0, box.w - 1.001); uint2 i = uint2(g); float2 f = g - float2(i);
+    return mix(mix(t.read(i).r, t.read(i + uint2(1, 0)).r, f.x), mix(t.read(i + uint2(0, 1)).r, t.read(i + uint2(1, 1)).r, f.x), f.y);
+}
+static float smoothHeight(texture2d<float> t, float4 box, float2 p) {       // smooth curve through the coarse grid
+    float2 g = clamp((p - box.xy) * box.z * (box.w - 1), 1.0, box.w - 3.0), i = floor(g), f = g - i, a = 1 - f;
+    float4 wx = float4(a.x*a.x*a.x, 3*f.x*f.x*f.x - 6*f.x*f.x + 4, 3*a.x*a.x*a.x - 6*a.x*a.x + 4, f.x*f.x*f.x) / 6;
+    float4 wy = float4(a.y*a.y*a.y, 3*f.y*f.y*f.y - 6*f.y*f.y + 4, 3*a.y*a.y*a.y - 6*a.y*a.y + 4, f.y*f.y*f.y) / 6;
+    float s = 0;
+    for (int y = 0; y < 4; y++) for (int x = 0; x < 4; x++) s += wx[x] * wy[y] * t.read(uint2(i + float2(x - 1, y - 1))).r;
+    return s;
+}
+static bool inPatch(float2 p, float4 box) { float2 l = (p - box.xy) * box.z; return all(l > 0.001) && all(l < 0.999); }
+static float ground(float2 p, constant Frame &F, texture2d<float> nearH, texture2d<float> farH) {
+    return inPatch(p, F.patchBox) ? heightAt(nearH, F.patchBox, p) : smoothHeight(farH, F.farBox, p);
+}
+struct GroundOut { float4 pos [[position]]; float3 wp; float4 cur, old; };
+vertex GroundOut groundVertex(uint vid [[vertex_id]], uint level [[instance_id]], constant Frame &F [[buffer(0)]], device const packed_float2 *grid [[buffer(1)]],
+                              texture2d<float> nearH [[texture(0)]], texture2d<float> farH [[texture(1)]]) {
+    // Square rings around the player. Each ring has cells twice as large as the one inside it.
+    float cell = 0.125 * float(1u << level);
+    float2 c = floor(F.eye.xz / (cell * 2)) * cell * 2, g = float2(grid[vid]), p = c + g * cell;
+    // Near its outer edge a ring melts into the coarser grid, so there are no cracks.
+    float2 a = abs(p - F.eye.xz) / (cell * 128);
+    float blend = saturate((max(a.x, a.y) - 0.80) / 0.14);
+    float2 odd = fract(g * 0.5) * 2;
+    p -= odd * cell * blend;
+    GroundOut o; o.wp = float3(p.x, ground(p, F, nearH, farH), p.y);
+    o.pos = F.viewProj * float4(o.wp, 1); o.cur = F.plainViewProj * float4(o.wp, 1); o.old = F.prevViewProj * float4(o.wp, 1);
+    return o;
+}
+
+// ---------- light ----------
+static float shadowAt(float3 p, float3 n, constant Frame &F, depth2d_array<float> S, float2 px) {
+    float2 d = abs(p.xz - F.eye.xz);
+    for (int c = 0; c < 4; c++) {
+        float3 q = p + n * F.cascade[c] * (c == 0 ? 0.0022 : 0.0016);
+        float4 s = F.shadow[c] * float4(q, 1);
+        if (max(abs(s.x), abs(s.y)) > 0.94) continue;
+        float2 uv = s.xy * float2(0.5, -0.5) + 0.5;
+        float spin = fract(52.9829189 * fract(dot(px + 5.588 * fmod(F.size.w, 16.0), float2(0.06711056, 0.00583715)))) * 6.2831853;
+        float sum = 0, soft = c == 0 ? 0.0016 : c == 1 ? 0.0009 : 0.0006;
+        for (int i = 0; i < 7; i++) {
+            float r = sqrt((i + 0.5) / 7.0) * soft, a = spin + i * 2.39996;
+            sum += S.sample_compare(shadowS, uv + r * float2(cos(a), sin(a)), c, s.z - 0.0004);
+        }
+        return sum / 7;
+    }
+    return 1;
+}
+static float3 skyLight(float3 n, constant Uniforms &U, texture2d<float> sky) {
+    float3 up = sky.sample(skyS, uvFromDir(normalize(float3(n.x * 0.6, max(n.y, 0.0) + 0.55, n.z * 0.6))), level(8.0)).rgb;
+    float3 bounce = U.keyColor.rgb * U.keyDir.y * float3(0.36, 0.30, 0.20);
+    up = mix(up, float3(dot(up, float3(0.229, 0.692, 0.079))), 0.60) * 1.70;     // sunlit surroundings soften the blue
+    return mix(bounce, up, saturate(0.5 + 0.55 * n.y));
+}
+// How shut in a point is under the forest roof.
+static float underTrees(float3 p, float above, constant Frame &F, texture2d<float> canopy) {
+    float2 uv = (p.xz - F.canopyBox.xy) * F.canopyBox.z;
+    if (any(uv < 0) || any(uv > 1)) return 0.55 * smoothstep(9.0, 2.0, above);
+    return canopy.sample(bilinear, uv).r * smoothstep(12.0, 3.0, above);
+}
+static float3 haze(float3 c, float3 p, constant Frame &F, texture2d<float> sky) {
+    float3 v = p - F.eye.xyz; float d = length(v);
+    float3 h = sky.sample(skyS, uvFromDir(normalize(float3(v.x, 0.16 * length(v.xz), v.z))), level(6.0)).rgb;
+    float k = 1 - exp(-d * 0.000052);
+    return c * (1 - k) + h * k * 0.8;
+}
+static float3 light(thread Surf &s, float3 p, float3 n, float3 view, float shade, float open, constant Uniforms &U, texture2d<float> sky) {
+    float nl = dot(s.n, U.keyDir.xyz);
+    float3 sun = nl > 0 ? U.keyColor.rgb * nl : U.keyColor.rgb * -nl * s.translucent * float3(1.35, 1.25, 0.6);
+    float3 amb = skyLight(s.n, U, sky) * open;
+    amb += U.keyColor.rgb * float3(0.085, 0.088, 0.052) * (1 - open);                    // sunlight passed around under the trees
+    if (s.translucent > 0) amb += U.keyColor.rgb * float3(0.045, 0.060, 0.012) * open;    // light passed on by other leaves
+    float3 c = s.albedo * (sun * shade + amb);
+    if (s.gloss > 0) {
+        float3 r = reflect(view, s.n); float F0 = s.gloss * (0.04 + 0.96 * pow(1 - saturate(dot(-view, s.n)), 5.0));
+        F0 = min(F0, 0.8);
+        float3 env = r.y > 0 ? sky.sample(skyS, uvFromDir(r), level(2 + 12 * s.rough)).rgb : skyLight(r, U, sky);
+        float hl = pow(saturate(dot(r, U.keyDir.xyz)), 2 / (s.rough * s.rough + 0.0004)) * min(0.8 / (s.rough * s.rough + 0.01), 12.0);
+        c = c * (1 - F0) + F0 * (env * open + U.keyColor.rgb * hl * shade);
+    }
+    return c + s.emit;
+}
+struct Pixel { float4 color [[color(0)]]; float2 motion [[color(1)]]; };
+static float2 motionOf(float4 cur, float4 old, constant Frame &F) { return (old.xy / old.w - cur.xy / cur.w) * float2(0.5, -0.5) * F.size.xy; }
+
+// ---------- ground color ----------
+static void groundLook(float3 p, float3 n, float biome, float dist, float shut, thread Surf &s) {
+    if (biome > 0.6) { redRockLook(p, n, s, dist); return; }
+    if (p.y < 0) {
+        s.albedo = float3(0.80, 0.72, 0.56) * (0.9 + 0.3 * fbm(p * 0.8, 3));
+        float coral = smoothstep(0.10, 0.28, fbm(float3(p.x, 0, p.z) * 0.07, 4)) * smoothstep(-0.7, -1.8, p.y);
+        s.albedo = mix(s.albedo, float3(0.13, 0.15, 0.10), coral * 0.85); return;
+    }
+    float wob = fbm(p * 0.02, 4), sand = smoothstep(3.7, 2.7, p.y - wob * 2);
+    Surf a = s;
+    if (sand > 0) sandLook(p, a, dist);
+    if (sand < 1) {
+        float green = smoothstep(0.62, 0.74, n.y + 0.25 * wob) * smoothstep(1350.0, 900.0, p.y + 200 * wob);
+        float snow = smoothstep(1150.0, 1420.0, p.y + 260 * wob) * smoothstep(0.42, 0.55, n.y + 0.2 * wob);
+        float3 c = 0;
+        if (green < 1) { rockLook(p, s, dist, 1.0); c = s.albedo * float3(1.75, 1.6, 1.4); }
+        if (green > 0) {
+            float bits = fbm(p * 1.7, 4);
+            float3 g = mix(float3(0.045, 0.115, 0.022), float3(0.16, 0.23, 0.05), saturate(0.5 + wob)) * (0.85 + 0.6 * bits);
+            float3 litter = mix(float3(0.075, 0.045, 0.022), float3(0.24, 0.150, 0.070), saturate(0.5 + 1.3 * bits)) * (0.8 + 0.5 * vnoise(p * 21));
+            g = mix(g, litter, dist < 160 ? smoothstep(0.35, 0.8, shut + 0.4 * bits) : 0.0);
+            c = mix(c, g, green); s.n = normalize(mix(s.n, dist < 60 ? bump(p, n, 3, 0.35, 3) : n, green));
+        }
+        if (dist < 30) c *= 1 + (0.55 * vnoise(p * 34) + 0.40 * vnoise(p * 90)) * smoothstep(30.0, 8.0, dist);
+        c = mix(c, float3(0.88, 0.91, 0.95), snow);
+        s.albedo = mix(c, a.albedo, sand); s.n = normalize(mix(s.n, a.n, sand)); s.gloss = a.gloss * sand; s.rough = a.rough;
+    } else s = a;
+    if (dist < 260) {
+        float edge = 0.5 * fbm(p * 0.9, 3), path = smoothstep(1.55, 0.95, trailDist(p.xz) + edge) * smoothstep(0.6, 1.8, p.y);
+        if (path > 0) s.albedo = mix(s.albedo, mix(float3(0.34, 0.23, 0.13), float3(0.60, 0.46, 0.30), saturate(0.5 + fbm(p * 1.7, 4))) * (1 + (0.35 * vnoise(p * 27) + 0.30 * vnoise(p * 75)) * smoothstep(35.0, 8.0, dist))
+            * mix(1.0, 0.62, smoothstep(0.42, 0.60, vnoise(p * 11)) * smoothstep(25.0, 8.0, dist)), path);
+        if (path > 0 && dist < 25) s.n = normalize(mix(s.n, bump(p, n, 16, 0.30, 3), path));
+    }
+}
+fragment Pixel groundFragment(GroundOut in [[stage_in]], constant Frame &F [[buffer(0)]], constant Uniforms &U [[buffer(1)]],
+                              texture2d<float> nearN [[texture(2)]], texture2d<float> farN [[texture(3)]], texture2d<float> sky [[texture(4)]],
+                              depth2d_array<float> S [[texture(5)]], texture2d<float> canopy [[texture(6)]]) {
+    float3 p = in.wp, v = p - F.eye.xyz; float dist = length(v); v /= dist;
+    bool close = inPatch(p.xz, F.patchBox);
+    float4 t = close ? nearN.sample(linClamp, (p.xz - F.patchBox.xy) * F.patchBox.z) : farN.sample(linClamp, (p.xz - F.farBox.xy) * F.farBox.z);
+    float3 n = normalize(float3(t.x, sqrt(saturate(1 - t.x * t.x - t.y * t.y)), t.y));
+    float shut = underTrees(p, 0, F, canopy);
+    Surf s; s.albedo = 0.5; s.n = n; s.emit = 0; s.translucent = 0; s.mat = 0; s.snowy = false; s.gloss = 0; s.rough = 0.1;
+    groundLook(p, n, t.w, dist, shut, s);
+    float sh = shadowAt(p, n, F, S, in.pos.xy);
+    if (max(abs(p.x - F.eye.x), abs(p.z - F.eye.z)) > F.cascade.w * 0.9) sh = 1 - 0.75 * shut;
+    if (p.y < 0) sh *= dist < 90 ? caustic(p.xz + 0.12 * float2(sin(F.eye.w * 0.9 + p.z), cos(F.eye.w * 0.7 + p.x)) + F.eye.w * 0.05) : 1.0;
+    Pixel o; o.color = float4(haze(light(s, p, n, v, sh, 1 - 0.80 * shut, U, sky), p, F, sky), 1);
+    o.motion = motionOf(in.cur, in.old, F); return o;
+}
+
+// ---------- plants, rocks and the wreck ----------
+struct ObjOut { float4 pos [[position]]; float3 wp, n, lp; float4 cur, old; float aux [[flat]]; float shade [[flat]]; float base [[flat]]; };
+static float3 turn(float3 v, float a) { float c = cos(a), s = sin(a); return float3(v.x * c + v.z * s, v.y, -v.x * s + v.z * c); }
+static float3 breeze(float3 p, float3 lp, int mat, float scale, float time) {
+    if (mat != 9 && mat != 10 && mat != 11 && mat != 15) return 0;
+    float gust = 0.55 + 0.45 * sin(time * 0.37 + p.x * 0.021 + p.z * 0.017);
+    float h = min(lp.y * scale, 14.0);
+    float slow = sin(time * 1.1 + p.x * 0.11 + p.z * 0.13) * (mat == 11 ? 0.10 * h : 0.0062 * h);
+    float quick = sin(time * 3.7 + dot(p, float3(1.9, 1.3, 2.3))) * (mat == 10 ? 0.022 : 0.012);
+    return float3(slow + quick, quick * 0.6, slow * 0.55 - quick) * gust;
+}
+vertex ObjOut objVertex(uint vid [[vertex_id]], uint iid [[instance_id]], constant Frame &F [[buffer(0)]], device const Vtx *V [[buffer(1)]],
+                        device const Placed *P [[buffer(2)]], device const uint *ids [[buffer(3)]]) {
+    Vtx v = V[vid]; Placed p = P[ids[iid]];
+    ObjOut o; o.lp = float3(v.p); o.n = turn(float3(v.n), p.angle); o.aux = v.aux; o.shade = p.shade; o.base = p.pos.y;
+    float3 w = turn(float3(v.p), p.angle) * p.scale + float3(p.pos); int mat = int(v.aux);
+    o.wp = w + breeze(w, o.lp, mat, p.scale, F.eye.w);
+    float3 b = w + breeze(w, o.lp, mat, p.scale, F.prev.w);
+    o.pos = F.viewProj * float4(o.wp, 1); o.cur = F.plainViewProj * float4(o.wp, 1); o.old = F.prevViewProj * float4(b, 1);
+    return o;
+}
+static void objLook(int mat, float shade, float inst, float3 lp, float3 p, float3 n, float dist, thread Surf &s) {
+    switch (mat) {
+    case 3: s.albedo = float3(0.15, 0.105, 0.072) * (0.7 + 0.8 * fbm(lp * float3(22, 3, 22), 3)); if (dist < 40) s.n = bump(p, n, 14, 0.5, 2); break;
+    case 5: {
+        rockLook(p + inst * 50, s, dist, 4.0); s.albedo *= float3(1.9, 1.75, 1.5);
+        float moss = p.y > 1.5 ? smoothstep(-0.05, 0.35, fbm(p * 1.6, 4) + 0.35 * n.y) : 0;
+        s.albedo = mix(s.albedo, float3(0.10, 0.17, 0.03) * (0.8 + 0.6 * vnoise(p * 30)), moss * 0.85);
+        if (p.y < 0.2) s.albedo *= 0.45;
+        break; }
+    case 8: s.gloss = 0.8; s.albedo = float3(0.06, 0.055, 0.05); break;
+    case 9: s.albedo = mix(float3(0.040, 0.125, 0.016), float3(0.195, 0.315, 0.040), shade) * (0.72 + 0.6 * inst); s.translucent = 0.75; s.gloss = dist < 60 ? 0.7 : 0; s.rough = 0.28; break;
+    case 10: s.albedo = mix(float3(0.045, 0.120, 0.016), float3(0.215, 0.285, 0.045), shade); s.translucent = 0.8; s.gloss = dist < 60 ? 0.9 : 0; s.rough = 0.20; break;
+    case 11: s.albedo = mix(mix(float3(0.13, 0.20, 0.045), float3(0.42, 0.38, 0.15), shade), mix(float3(0.06, 0.15, 0.022), float3(0.20, 0.29, 0.06), shade), smoothstep(3.0, 4.4, p.y)); s.translucent = 0.6; break;
+    case 12: { float d = smoothstep(0.05, 0.5, fbm(lp * 1.7, 5)); s.albedo = mix(float3(0.84, 0.82, 0.76), float3(0.50, 0.44, 0.36), d * 0.55); s.gloss = 1; s.rough = 0.06; break; }
+    case 13: { float w = smoothstep(0.18, 0.34, fbm(lp * 4.0, 5)); s.albedo = mix(float3(0.84, 0.150, 0.045), float3(0.62, 0.55, 0.48), w * 0.7); s.gloss = 1; s.rough = 0.06; break; }
+    case 14: s.albedo = float3(0.015, 0.03, 0.035); s.gloss = 2.2; s.rough = 0.01; break;
+    case 15: s.albedo = mix(float3(0.88, 0.05, 0.16), float3(0.98, 0.42, 0.10), shade); s.translucent = 0.6; break;
+    case 17: { float ring = 0.5 + 0.5 * vnoise(float3(0, lp.y * 9, 1)); s.albedo = float3(0.30, 0.245, 0.19) * (0.55 + 0.7 * ring) * (1 + 0.5 * fbm(lp * float3(14, 3, 14), 3)); if (dist < 40) s.n = bump(lp, n, 7, 0.25, 2); break; }
+    default: s.albedo = 0.5;
+    }
+}
+fragment Pixel objFragment(ObjOut in [[stage_in]], constant Frame &F [[buffer(0)]], constant Uniforms &U [[buffer(1)]],
+                           texture2d<float> sky [[texture(4)]], depth2d_array<float> S [[texture(5)]], texture2d<float> canopy [[texture(6)]]) {
+    float3 p = in.wp, v = p - F.eye.xyz; float dist = length(v); v /= dist;
+    float3 n = normalize(in.n); if (dot(n, v) > 0) n = -n;
+    int mat = int(in.aux);
+    Surf s; s.albedo = 0.5; s.n = n; s.emit = 0; s.translucent = 0; s.mat = mat; s.snowy = false; s.gloss = 0; s.rough = 0.1;
+    objLook(mat, fract(in.aux) / 0.98, in.shade, in.lp, p, n, dist, s);
+    if (dot(s.n, -v) < 0.02) s.n = n;
+    float shut = underTrees(p, p.y - in.base, F, canopy);
+    float sh = shadowAt(p, s.translucent > 0 ? U.keyDir.xyz * 0.4 : n, F, S, in.pos.xy);
+    // Leaves deep inside a crown get less sky.
+    float inner = mat == 9 ? 0.45 + 0.55 * smoothstep(-0.2, 0.9, n.y * 0.5 + fract(in.aux)) : 1.0;
+    if (max(abs(p.x - F.eye.x), abs(p.z - F.eye.z)) > F.cascade.w * 0.9) sh = (1 - 0.8 * shut) * mix(0.35, 1.0, inner);
+    Pixel o; o.color = float4(haze(light(s, p, n, v, sh, (1 - 0.80 * shut) * inner, U, sky), p, F, sky), 1);
+    o.motion = motionOf(in.cur, in.old, F); return o;
+}
+struct ShadowOut { float4 pos [[position]]; };
+vertex ShadowOut shadowVertex(uint vid [[vertex_id]], uint iid [[instance_id]], constant float4x4 &M [[buffer(0)]], device const Vtx *V [[buffer(1)]],
+                              device const Placed *P [[buffer(2)]], device const uint *ids [[buffer(3)]], constant float &time [[buffer(4)]]) {
+    Vtx v = V[vid]; Placed p = P[ids[iid]];
+    float3 w = turn(float3(v.p), p.angle) * p.scale + float3(p.pos);
+    return { M * float4(w + breeze(w, float3(v.p), int(v.aux), p.scale, time), 1) };
+}
+
+// ---------- flat stand-ins for distant trees ----------
+// Each kind is photographed from 16 directions at 3 heights when the program starts.
+struct BakeOut { float4 pos [[position]]; float3 n, lp; float aux [[flat]]; };
+struct BakeView { float4x4 m; float4 info; };
+vertex BakeOut bakeVertex(uint vid [[vertex_id]], constant BakeView &B [[buffer(0)]], device const Vtx *V [[buffer(1)]]) {
+    Vtx v = V[vid]; return { B.m * float4(float3(v.p), 1), float3(v.n), float3(v.p), v.aux };
+}
+struct BakePixel { float4 color [[color(0)]]; float4 normal [[color(1)]]; };
+fragment BakePixel bakeFragment(BakeOut in [[stage_in]], bool front [[front_facing]], constant BakeView &B [[buffer(0)]]) {
+    Surf s; float3 n = normalize(in.n); if (dot(n, B.info.xyz) < 0) n = -n;
+    s.albedo = 0.5; s.n = n; s.gloss = 0; s.translucent = 0; s.emit = 0; s.rough = 0; s.snowy = false; s.mat = 0;
+    objLook(int(in.aux), fract(in.aux) / 0.98, 0.47, in.lp, in.lp + float3(0, 5, 0), n, 100, s);
+    float open = 0.45 + 0.55 * smoothstep(-0.2, 0.9, n.y * 0.5 + fract(in.aux));
+    return { float4(sqrt(saturate(s.albedo * 2)), 1), float4(n * 0.5 + 0.5, open) };
+}
+struct CardOut { float4 pos [[position]]; float3 wp; float2 uv; float4 cur, old; uint layer [[flat]]; float shade [[flat]], angle [[flat]], base [[flat]], height [[flat]]; };
+vertex CardOut cardVertex(uint vid [[vertex_id]], uint iid [[instance_id]], constant Frame &F [[buffer(0)]], device const Vtx *V [[buffer(1)]],
+                          device const Placed *P [[buffer(2)]], device const uint *ids [[buffer(3)]], device const Kind *K [[buffer(4)]], constant uint *layers [[buffer(5)]]) {
+    float2 q = V[vid].p.xy; Placed p = P[ids[iid]]; Kind k = K[p.kind];
+    float3 c = float3(p.pos) + float3(0, k.midY * p.scale, 0), to = F.eye.xyz - c;
+    float3 l = turn(to, -p.angle);
+    float az = fract(atan2(l.z, l.x) / (2 * M_PI_F) + 1.0) * 16, el = atan2(l.y, length(l.xz)) / (M_PI_F / 6);
+    float a = floor(az + fract(p.shade * 91.7)), e = clamp(floor(el + 0.5), 0.0, 2.0);       // neighbouring views mix between trees
+    float ang = a / 16 * 2 * M_PI_F, up = e * M_PI_F / 6;
+    float3 d = float3(cos(ang) * cos(up), sin(up), sin(ang) * cos(up)), right = float3(sin(ang), 0, -cos(ang)), top = cross(right, -d);
+    top *= sign(top.y);
+    float3 w = c + turn(right * q.x + top * q.y, p.angle) * k.radius * p.scale;
+    CardOut o; o.wp = w; o.uv = float2((fmod(a, 16.0) + q.x * 0.5 + 0.5) / 16, (e + 0.5 - q.y * 0.5) / 3);
+    o.layer = layers[p.kind]; o.shade = p.shade; o.angle = p.angle; o.base = p.pos.y; o.height = k.radius * p.scale;
+    o.pos = F.viewProj * float4(w, 1); o.cur = F.plainViewProj * float4(w, 1); o.old = F.prevViewProj * float4(w, 1); return o;
+}
+fragment Pixel cardFragment(CardOut in [[stage_in]], constant Frame &F [[buffer(0)]], constant Uniforms &U [[buffer(1)]],
+                            texture2d_array<float> colors [[texture(0)]], texture2d_array<float> normals [[texture(1)]], texture2d<float> sky [[texture(4)]],
+                            depth2d_array<float> S [[texture(5)]], texture2d<float> canopy [[texture(6)]]) {
+    constexpr sampler cs(filter::linear, mip_filter::linear, address::clamp_to_edge, lod_clamp(0, 4));
+    float4 c = colors.sample(cs, in.uv, in.layer);
+    if (c.a < 0.38) { discard_fragment(); return { float4(0), float2(0) }; }
+    float4 t = normals.sample(cs, in.uv, in.layer);
+    float3 n = normalize(turn(t.xyz / max(c.a, 0.3) * 2 - 1, in.angle)), v = normalize(in.wp - F.eye.xyz), alb = c.rgb / max(c.a, 0.3);
+    alb = alb * alb * 0.5 * (0.72 + 0.6 * in.shade);
+    Surf s; s.albedo = alb; s.n = n; s.emit = 0; s.translucent = 0.75; s.mat = 9; s.snowy = false; s.gloss = 0; s.rough = 0.3;
+    float open = saturate(t.w / max(c.a, 0.3)), shut = underTrees(in.wp, in.wp.y - in.base, F, canopy);
+    float sh = shadowAt(in.wp, U.keyDir.xyz * 1.5, F, S, in.pos.xy) * mix(0.45, 1.0, open);
+    if (max(abs(in.wp.x - F.eye.x), abs(in.wp.z - F.eye.z)) > F.cascade.w * 0.9) sh = (1 - 0.8 * shut) * mix(0.35, 1.0, open);
+    Pixel o; o.color = float4(haze(light(s, in.wp, n, v, sh, (1 - 0.8 * shut) * open, U, sky), in.wp, F, sky), 1);
+    o.motion = motionOf(in.cur, in.old, F); return o;
+}
+
+// ---------- sky, water and finishing ----------
+struct Full { float4 pos [[position]]; float2 uv; };
+vertex Full fullVertex(uint vid [[vertex_id]]) { float2 u = float2((vid << 1) & 2, vid & 2); return { float4(u * 2 - 1, 0, 1), float2(u.x, 1 - u.y) }; }
+static float3 rayAt(float2 uv, constant Frame &F) {
+    float4 h = F.invViewProj * float4(uv * float2(2, -2) + float2(-1, 1), 0.5, 1); return normalize(h.xyz / h.w - F.eye.xyz);
+}
+fragment Pixel skyFragment(Full in [[stage_in]], constant Frame &F [[buffer(0)]], constant Uniforms &U [[buffer(1)]], texture2d<float> sky [[texture(4)]]) {
+    float3 d = rayAt(in.uv, F), far = F.eye.xyz + d * 50000;
+    Pixel o; o.color = float4(skyColor(d, sky, true, U), 1);
+    o.motion = motionOf(F.plainViewProj * float4(far, 1), F.prevViewProj * float4(far, 1), F); return o;
+}
+kernel void contact(depth2d<float> depth [[texture(0)]], texture2d<float, access::write> out [[texture(1)]], constant Frame &F [[buffer(0)]], uint2 g [[thread_position_in_grid]]) {
+    // Soft darkening where surfaces meet.
+    float2 full = F.size.xy; uint2 px = min(g * 2, uint2(full) - 1); float d = depth.read(px), z = F.size.z / max(d, 1e-9);
+    if (z > 120) { out.write(1, g); return; }
+    float spin = fract(52.9829189 * fract(dot(float2(g) + 5.588 * fmod(F.size.w, 16.0), float2(0.06711056, 0.00583715)))) * 6.2831853, occ = 0;
+    float R = clamp(0.55 / z * full.y * 1.15, 4.0, 150.0);
+    for (int i = 0; i < 10; i++) {
+        float r = R * ((i + 0.6) / 10), a = spin + i * 2.39996; float2 o = r * float2(cos(a), sin(a));
+        float za = F.size.z / max(depth.read(uint2(clamp(float2(px) + o, 0.0, full - 1))), 1e-9), zb = F.size.z / max(depth.read(uint2(clamp(float2(px) - o, 0.0, full - 1))), 1e-9);
+        float dip = z - 0.5 * (za + zb);                        // how far this point lies behind the line joining its neighbours
+        occ += saturate(dip / (0.12 + 0.02 * z)) * saturate(1.6 - max(z - za, z - zb) / 1.2);
+    }
+    out.write(1 - 0.62 * occ / 10, g);
+}
+kernel void applyContact(texture2d<float> src [[texture(0)]], texture2d<float> ao [[texture(1)]], texture2d<float, access::write> out [[texture(2)]], uint2 g [[thread_position_in_grid]]) {
+    float2 uv = (float2(g) + 0.5) / float2(out.get_width(), out.get_height()), t = 1.0 / float2(ao.get_width(), ao.get_height());
+    float a = (ao.sample(bilinear, uv + t * float2(-0.7, -0.7)).r + ao.sample(bilinear, uv + t * float2(0.7, -0.7)).r + ao.sample(bilinear, uv + t * float2(-0.7, 0.7)).r + ao.sample(bilinear, uv + t * float2(0.7, 0.7)).r) / 4;
+    out.write(float4(src.read(g).rgb * a, 1), g);
+}
+
+struct SeaOut { float4 pos [[position]]; float3 wp; float4 cur, old; };
+vertex SeaOut seaVertex(uint vid [[vertex_id]], constant Frame &F [[buffer(0)]]) {
+    // A fan from under the player to the horizon. The whole lagoon breathes by a few centimetres.
+    float2 c = float2(vid & 1, (vid >> 1) & 1) * 2 - 1;
+    float3 p = float3(F.eye.x + c.x * 40000, 0.035 * sin(F.eye.w * 0.62) - 0.01, F.eye.z + c.y * 40000);
+    SeaOut o; o.wp = p; o.pos = F.viewProj * float4(p, 1); o.cur = F.plainViewProj * float4(p, 1); o.old = F.prevViewProj * float4(p, 1); return o;
+}
+fragment Pixel seaFragment(SeaOut in [[stage_in]], constant Frame &F [[buffer(0)]], constant Uniforms &U [[buffer(1)]], depth2d<float> depth [[texture(0)]],
+                           texture2d<float> scene [[texture(1)]], texture2d<float> nearN [[texture(2)]], texture2d<float> farN [[texture(3)]], texture2d<float> sky [[texture(4)]],
+                           depth2d_array<float> S [[texture(5)]]) {
+    float2 uv = in.pos.xy / F.size.xy; float zHere = in.pos.z, zScene = depth.read(uint2(in.pos.xy));
+    if (zScene > zHere) { discard_fragment(); return { float4(0), float2(0) }; }     // without the return, hidden water still costs time
+    float3 p = in.wp, v = p - F.eye.xyz; float dist = length(v); v /= dist; float T = F.eye.w; bool above = v.y < 0;
+    float h = inPatch(p.xz, F.patchBox) ? nearN.sample(bilinear, (p.xz - F.patchBox.xy) * F.patchBox.z, level(0)).z : farN.sample(bilinear, (p.xz - F.farBox.xy) * F.farBox.z, level(0)).z;
+    float deep = max(p.y - h, 0.0), calm = mix(0.35, 1.0, smoothstep(0.3, 5.0, deep));
+    float2 w = p.xz, q = w + 0.5 * vnoise(float3(w * 0.21, 9 + T * 0.10)), sl = 0;
+    for (int i = 0; i < 6; i++) {
+        float f = 0.42 * pow(1.93, float(i)), fade = saturate(1.7 - dist * f * 0.0075);
+        if (fade <= 0) break;
+        float an = 0.5 + 1.7 * sin(i * 2.4), go = T * sqrt(9.8 / (f * 6.28)) * 0.5; float2 d = float2(cos(an), sin(an)), e = float2(-d.y, d.x);
+        float v0 = vnoise(float3((dot(q, d) - go) * f, dot(q, e) * 0.35 * f, i * 5.0 + T * 0.18)), v1 = vnoise(float3((dot(q, d) - go) * f + 0.08, dot(q, e) * 0.35 * f, i * 5.0 + T * 0.18));
+        sl += d * (v1 - v0) / 0.08 * 0.040 * fade;
+    }
+    float3 n = normalize(float3(sl.x * calm, 1, sl.y * calm));
+    float cosi = saturate(abs(dot(v, n)));
+    // What lies under the surface, bent by the waves.
+    float2 bent = uv + n.xz * float2(1, 1) * min(deep, 2.0) * 0.55 / max(dist, 1.0);
+    float zb = depth.read(uint2(clamp(bent, 0.0, 0.9999) * F.size.xy)); if (zb > zHere) { bent = uv; zb = zScene; }
+    float path = max(F.size.z / max(zb, 1e-7) - F.size.z / zHere, 0.0) * dist / max(F.size.z / zHere, 0.01);
+    path = min(path, deep / max(cosi, 0.12) * 1.2 + 0.05);
+    float3 under = scene.sample(bilinear, bent, level(0)).rgb;
+    float3 clear = exp(-path * float3(0.42, 0.040, 0.030));
+    float3 body = mix(float3(0.01, 0.66, 0.66), float3(0.004, 0.20, 0.44), smoothstep(40.0, 420.0, dist));
+    float sh = shadowAt(p, float3(0, 1, 0), F, S, in.pos.xy);
+    float3 c = under * clear + (1 - clear) * body * mix(0.62, 1.0, sh);
+    if (!above) { Pixel o; o.color = float4(c * 0.9 + 0.1 * skyColor(float3(v.x, abs(v.y), v.z), sky, false, U), 1); o.motion = motionOf(in.cur, in.old, F); return o; }
+    // Reflections: search the picture first, then use the sky.
+    float3 r = reflect(v, n); r.y = abs(r.y) + 0.002; r = normalize(r);
+    float spread = saturate(dist / 260);
+    float3 rc = sky.sample(skyS, uvFromDir(normalize(r + float3(0, 0.10 * spread, 0))), level(1 + 4 * spread)).rgb;
+    float t = 0.4 + dist * 0.012, jit = fract(52.9829189 * fract(dot(in.pos.xy + 5.588 * fmod(F.size.w, 16.0), float2(0.06711056, 0.00583715))));
+    t *= 0.7 + 0.6 * jit;
+    for (int i = 0; i < 22; i++) {
+        float4 s = F.viewProj * float4(p + r * t, 1); if (s.w <= 0) break;
+        float2 su = s.xy / s.w * float2(0.5, -0.5) + 0.5; if (any(su < 0) || any(su > 1)) break;
+        float zs = F.size.z / max(depth.read(uint2(su * F.size.xy)), 1e-9), gap = s.w - zs;
+        if (gap > 0 && gap < t * 0.38 + 0.4) { float2 e = min(su, 1 - su); rc = mix(rc, scene.sample(bilinear, su, level(0)).rgb, saturate(min(e.x, e.y) * 14)); break; }
+        t *= 1.30;
+    }
+    float glint = pow(saturate(dot(r, U.keyDir.xyz)), mix(1400.0, 240.0, spread)) * mix(24.0, 6.0, spread);
+    float fr = (0.02 + 0.98 * pow(1 - cosi, 5.0)) * 0.62;
+    c = mix(c, rc, fr) + U.keyColor.rgb * glint * fr * 6 * sh;
+    // Foam slides up and back with each small wave.
+    float swash = 0.055 * sin(T * 0.62 + 0.9 * vnoise(float3(w * 0.05, 2))) + 0.03 * sin(T * 1.13 + w.y * 0.12);
+    float edge = deep + swash * smoothstep(0.7, 0.1, deep) + 0.10 * vnoise(float3(w * 0.45, 3 + T * 0.05)) + 0.03 * vnoise(float3(w * 2.3, 4));
+    float line = max(smoothstep(0.075, 0.02, edge), 0.85 * smoothstep(0.055, 0.0, abs(edge - 0.21))); line = max(line, 0.55 * smoothstep(0.05, 0.0, abs(edge - 0.42)));
+    float2 fw = w + float2(0.10 * sin(T * 0.62), 0); float lace = 1 - abs(vnoise(float3(fw * 4.5 + 0.6 * vnoise(float3(fw * 3, 2)), 6 + T * 0.12)));
+    float foam = line * smoothstep(0.74, 1.02, lace + 0.45 * line - 0.12);
+    c = mix(c, float3(0.90, 0.93, 0.94) * (U.keyColor.rgb * U.keyDir.y * sh + skyLight(float3(0, 1, 0), U, sky)), foam);
+    c = mix(under, c, smoothstep(0.0, 0.025, deep));            // no hard line where the water ends
+    Pixel o; o.color = float4(haze(c, p, F, sky), 1); o.motion = motionOf(in.cur, in.old, F); return o;
+}
+kernel void shrink(texture2d<float> src [[texture(0)]], texture2d<float, access::write> out [[texture(1)]], uint2 g [[thread_position_in_grid]]) {
+    float2 t = 1.0 / float2(out.get_width(), out.get_height()), uv = (float2(g) + 0.5) * t;
+    float3 c = 0; for (int y = 0; y < 2; y++) for (int x = 0; x < 2; x++) c += min(src.sample(bilinear, uv + t * (float2(x, y) - 0.5) * 0.5).rgb, 30.0);
+    out.write(float4(c / 4, 1), g);
+}
+fragment float4 finishFragment(Full in [[stage_in]], texture2d<float> src [[texture(0)]], texture2d<float> b0 [[texture(1)]], texture2d<float> b1 [[texture(2)]], constant Uniforms &U [[buffer(0)]]) {
+    float3 c = src.sample(bilinear, in.uv).rgb;
+    c = mix(c, b0.sample(bilinear, in.uv).rgb * 0.6 + b1.sample(bilinear, in.uv).rgb * 0.4, U.bloom) * U.exposure;
+    // Same finishing curve as the concept images.
+    float l = max(dot(c, float3(0.229, 0.692, 0.079)), 1e-5); c *= pow(l / 0.18, U.contrast);
+    l = dot(c, float3(0.229, 0.692, 0.079)); c = max(l + (c - l) * 1.14, 0.0);
+    float m = max3(c.r, c.g, c.b) + 1e-6, t = U.peak * (1 - exp(-m / U.peak));
+    return float4(mix(c / m, float3(1), 0.55 * smoothstep(0.9, 5.0, m / U.peak)) * t, 1);
+}

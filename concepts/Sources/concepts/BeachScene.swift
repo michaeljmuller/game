@@ -116,7 +116,7 @@ func palm(height H: Float, lean: Float, seed: Int) -> Mesh {
 }
 
 /// Rainforest tree or shrub: branching limbs carrying clumps of curved leaves.
-func broadleaf(height H: Float, spread: Float, leaves: Int, leafSize: Float, seed: Int, flowers: Float = 0) -> Mesh {
+func broadleaf(height H: Float, spread: Float, leaves: Int, leafSize: Float, seed: Int, flowers: Float = 0, shaped: Bool = false, soft: Bool = false) -> Mesh {
     var r = RNG(seed), m = Mesh(), clumps: [(V3, Float)] = []
     func limb(_ a: V3, _ d: V3, _ len: Float, _ rad: Float, _ depth: Int) {
         let bend = V3(r.range(-0.25, 0.25), r.range(0, 0.25), r.range(-0.25, 0.25))
@@ -141,7 +141,22 @@ func broadleaf(height H: Float, spread: Float, leaves: Int, leafSize: Float, see
         let isFlower = r.next() < flowers
         let mt: Mat = isFlower ? .flower : .leaf, s = r.next() * 0.55 + 0.45 * max(0, d.y)
         let m0 = p + along * (L * 0.5) - n * (L * 0.05), tip = p + along * L - n * (L * 0.2)
-        m.tri(p, m0 + w * W + n * (L * 0.05), tip, mt, s); m.tri(p, tip, m0 - w * W + n * (L * 0.05), mt, s)
+        let first = m.v.count
+        if shaped {
+            // A curved leaf: widest a third of the way along, folded at the middle, drooping to a point.
+            let m1 = p + along * (L * 0.34) + n * (L * 0.02), m2 = p + along * (L * 0.70) - n * (L * 0.05), lift = n * (L * 0.045)
+            for q in [w, -w] {
+                let a = m1 + q * (W * 0.92) + lift, b = m2 + q * (W * 0.66) + lift * 0.6
+                m.tri(p, a, m1, mt, s); m.tri(m1, a, b, mt, s); m.tri(m1, b, m2, mt, s); m.tri(m2, b, tip, mt, s)
+            }
+        } else { m.tri(p, m0 + w * W + n * (L * 0.05), tip, mt, s); m.tri(p, tip, m0 - w * W + n * (L * 0.05), mt, s) }
+        if soft {
+            // Light the crown as one rounded mass instead of many flat chips.
+            for k in first..<m.v.count {
+                var q = V3(m.v[k].nx, m.v[k].ny, m.v[k].nz); if dot(q, n) < 0 { q = -q }
+                q = normalize(q * 0.7 + d * 0.65); (m.v[k].nx, m.v[k].ny, m.v[k].nz) = (q.x, q.y, q.z)
+            }
+        }
     }
     return m
 }
@@ -281,24 +296,28 @@ func stoneArch(seed: Int) -> Mesh {
 
 // MARK: - Scene
 
-func beachScene() {
+/// Everything on the beach, ready for either the still renderer or the real-time one.
+struct BeachWorld { var land: Terrain, meshes: [Mesh], place: [Placement], groups: [String: Range<Int>] }
+
+/// The real-time version draws ground and sea its own way, so it leaves those meshes empty.
+func beachWorld(groundMeshes: Bool) -> BeachWorld {
     mark("terrain")
     let land = Terrain(cache: out.appendingPathComponent("cache/beach-v2.bin"), kind: .beach)
     mark("objects")
-    var meshes = land.meshes()
+    var meshes = groundMeshes ? land.meshes() : [Mesh(), Mesh()], groups: [String: Range<Int>] = [:]
     var place = [Placement(mesh: 0, pos: .zero), Placement(mesh: 1, pos: .zero)]
     var sea = Mesh()
     sea.quad(V3(-60000, 0, 2000), V3(60000, 0, 2000), V3(60000, 0, -60000), V3(-60000, 0, -60000), .water)
     meshes.append(sea); place.append(Placement(mesh: 2, pos: .zero, mask: 2))
-    func add(_ m: [Mesh]) -> Int { meshes += m; return meshes.count - m.count }
-    let palms = add([palm(height: 9.5, lean: -3.4, seed: 1), palm(height: 11.5, lean: -1.8, seed: 2), palm(height: 7.5, lean: -3.0, seed: 3), palm(height: 12.5, lean: 0.9, seed: 4)])
-    let trees = add((0..<5).map { broadleaf(height: [15, 18, 13, 20, 16][$0], spread: [1.1, 0.9, 1.4, 0.9, 1.2][$0], leaves: 42_000, leafSize: 0.42, seed: 60 + $0) })
-    let shrubs = add((0..<4).map { broadleaf(height: 2.6, spread: 1.5, leaves: 9_000, leafSize: 0.19, seed: 90 + $0, flowers: $0 == 1 ? 0.05 : $0 == 3 ? 0.02 : 0) })
-    let grass = add((0..<4).map { grassTuft(seed: 120 + $0) })
-    let ferns = add((0..<3).map { fern(seed: 140 + $0) })
-    let rocks = add((0..<4).map { boulder(seed: 30 + $0) })
+    func add(_ name: String, _ m: [Mesh]) -> Int { meshes += m; groups[name] = (meshes.count - m.count)..<meshes.count; return meshes.count - m.count }
+    let palms = add("palms", [palm(height: 9.5, lean: -3.4, seed: 1), palm(height: 11.5, lean: -1.8, seed: 2), palm(height: 7.5, lean: -3.0, seed: 3), palm(height: 12.5, lean: 0.9, seed: 4)])
+    let trees = add("trees", (0..<5).map { broadleaf(height: [15, 18, 13, 20, 16][$0], spread: [1.1, 0.9, 1.4, 0.9, 1.2][$0], leaves: 42_000, leafSize: 0.42, seed: 60 + $0) })
+    let shrubs = add("shrubs", (0..<4).map { broadleaf(height: 2.6, spread: 1.5, leaves: 9_000, leafSize: 0.19, seed: 90 + $0, flowers: $0 == 1 ? 0.05 : $0 == 3 ? 0.02 : 0) })
+    let grass = add("grass", (0..<4).map { grassTuft(seed: 120 + $0) })
+    let ferns = add("ferns", (0..<3).map { fern(seed: 140 + $0) })
+    let rocks = add("rocks", (0..<4).map { boulder(seed: 30 + $0) })
     let wreck = seaplane()
-    let plane = add([wreck.plane, wreck.looseFloat])
+    let plane = add("plane", [wreck.plane, wreck.looseFloat])
 
     var rng = RNG(777), count = 0
     func put(_ mesh: Int, _ x: Float, _ z: Float, _ angle: Float, _ s: Float = 1, sink: Float = 0.05) {
@@ -331,7 +350,7 @@ func beachScene() {
         else if d > 11 && d < 30 && noise(V3(p.x / 5, 2, p.y / 5)) > 0.05 { put(grass + Int(rng.next() * 3.99), p.x, p.y, rng.next() * 6.28, rng.range(0.6, 1.1)) }
     }
     // Two old posts mark where the trail begins, and a broken arch waits in the clearing.
-    let stones = add([stonePost(height: 3.3, seed: 5), stonePost(height: 2.5, seed: 6), stoneArch(seed: 7)])
+    let stones = add("stones", [stonePost(height: 3.3, seed: 5), stonePost(height: 2.5, seed: 6), stoneArch(seed: 7)])
     put(stones, 20.6, -80, 0.3, 1.45, sink: 0.3); put(stones + 1, 27.8, -79, 0.9, 1.45, sink: 0.3)
     put(stones + 2, 41.5, -139, -0.28, 1.75, sink: 0.5)
     // Undergrowth crowding the edges of the trail.
@@ -347,9 +366,22 @@ func beachScene() {
         let s = 0.12 + 1.3 * powf(rng.next(), 4)
         put(rocks + Int(rng.next() * 3.99), p.x, p.y, rng.next() * 6.28, s, sink: s * 0.2)
     }
-    mark("sending to GPU, \(count) trees")
+    if !groundMeshes {
+        // Low plants beside the trail and in the clearing, which you now walk through.
+        for _ in 0..<26_000 {
+            let p = V2(rng.range(5, 75), rng.range(-165, -60)), t = Beach.trail(p), n = noise(V3(p.x / 5, 7, p.y / 5)), x = rng.next()
+            guard land.ground(p) > 3.4, t > 1.5 + 0.5 * n, Beach.open(p) < 5, x < 0.45 + 0.8 * n else { continue }
+            put(rng.next() < 0.13 ? ferns + Int(rng.next() * 2.99) : grass + Int(rng.next() * 3.99), p.x, p.y, rng.next() * 6.28, rng.range(0.3, 0.75))
+        }
+    }
+    mark("\(count) trees placed")
+    return BeachWorld(land: land, meshes: meshes, place: place, groups: groups)
+}
+
+func beachScene() {
+    let world = beachWorld(groundMeshes: true), land = world.land
     let gpu = Renderer()
-    gpu.load(meshes: meshes, placements: place)
+    gpu.load(meshes: world.meshes, placements: world.place)
 
     var u = Uniforms()
     let eye = V3(0, land.ground(V2(0, 0)) + 1.75, 0)

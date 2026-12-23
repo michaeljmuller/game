@@ -1,0 +1,436 @@
+import Foundation
+import Metal
+import MetalFX
+import MetalPerformanceShaders
+import QuartzCore
+import simd
+
+typealias M4 = simd_float4x4
+
+// These match the structs in walk.metal.
+private struct FrameData {
+    var viewProj = M4(), prevViewProj = M4(), invViewProj = M4(), plainViewProj = M4()
+    var shadow: (M4, M4, M4, M4) = (M4(), M4(), M4(), M4())
+    var eye = SIMD4<Float>(), prev = SIMD4<Float>(), size = SIMD4<Float>(), cascade = SIMD4<Float>()
+    var patchBox = SIMD4<Float>(), farBox = SIMD4<Float>(), canopyBox = SIMD4<Float>()
+}
+private struct KindData { var lodEnd = SIMD4<Float>(repeating: 0); var firstSlot: UInt32 = 0, lods: UInt32 = 0; var radius: Float = 0, midY: Float = 0 }
+private struct PlacedData { var pos: MTLPackedFloat3, angle, scale, shade: Float; var kind: UInt32, pad: UInt32 = 0 }
+private struct CullData {
+    var plane: (SIMD4<Float>, SIMD4<Float>, SIMD4<Float>, SIMD4<Float>, SIMD4<Float>) = (.zero, .zero, .zero, .zero, .zero)
+    var eye = SIMD4<Float>(); var count: UInt32 = 0, firstSlot: UInt32 = 0, minLod: UInt32 = 0; var reach: Float = 0
+    var shadowPass: Float = 0, lodScale: Float = 1, pad1: Float = 0, pad2: Float = 0
+}
+private struct BakeView { var m = M4(), info = SIMD4<Float>() }
+
+struct Camera { var eye = V3(0, 2, 0), yaw: Float = 0, pitch: Float = 0, fov: Float = 47 }
+
+final class WalkRenderer {
+    let dev: MTLDevice, queue: MTLCommandQueue, land: Terrain
+    private var render: [String: MTLRenderPipelineState] = [:], compute: [String: MTLComputePipelineState] = [:]
+    private var vb: MTLBuffer!, ib: MTLBuffer!, placed: MTLBuffer!, kindBuf: MTLBuffer!, grid: MTLBuffer!, gridIdx: MTLBuffer!, ringIdx: MTLBuffer!, layerBuf: MTLBuffer!
+    private var gridCount = 0, ringCount = 0, placedCount = 0
+    private struct Slot { var start: UInt32, count: UInt32, base: Int32, capacity: Int, card: Bool }
+    private var slots: [Slot] = [], slotBase: [UInt32] = []
+    private var argBufs: [MTLBuffer] = [], idBuf: MTLBuffer!
+    private var nearH: MTLTexture!, farH: MTLTexture!, nearN: MTLTexture!, farN: MTLTexture!, sky: MTLTexture!, canopy: MTLTexture!
+    private var cards: MTLTexture!, cardNormals: MTLTexture!, shadowMap: MTLTexture!
+    private let depthOn: MTLDepthStencilState, depthSky: MTLDepthStencilState, depthOff: MTLDepthStencilState, depthShadow: MTLDepthStencilState
+    var look = Uniforms()
+    private let frames = DispatchSemaphore(value: 2)
+    private var frameNo = 0, prevPlain: M4?, prevTime: Float = 0, prevEye = V3.zero
+    private var cascadeEye = [V3](repeating: V3(9e9, 0, 0), count: 4), cascadeM = [M4](repeating: M4(1), count: 4)
+    private let cascadeHalf: [Float] = [9, 34, 130, 430], cascadeLod: [UInt32] = [0, 1, 2, 2], shadowSize = 3072
+    private static let views = 5
+    // Sized to the window
+    private var w = 0, h = 0, outW = 0, outH = 0
+    private var color: MTLTexture!, color2: MTLTexture!, motion: MTLTexture!, depth: MTLTexture!, ao: MTLTexture!, smoothOut: MTLTexture!, small: [MTLTexture] = []
+    private var scaler: MTLFXTemporalScaler?
+    private(set) var gpuMs: Double = 0
+    var timings: [Double] = []
+    /// Set to time each drawing stage separately. Only for scripted runs.
+    var profile = false
+    private(set) var stageMs: [String: Double] = [:]
+    private var samples: MTLCounterSampleBuffer?, stageNames: [String] = []
+    private func stage(_ name: String) -> Int? {
+        guard profile else { return nil }
+        if samples == nil, dev.supportsCounterSampling(.atStageBoundary), let set = dev.counterSets?.first(where: { $0.name == MTLCommonCounterSet.timestamp.rawValue }) {
+            let d = MTLCounterSampleBufferDescriptor(); d.counterSet = set; d.storageMode = .shared; d.sampleCount = 64; samples = try? dev.makeCounterSampleBuffer(descriptor: d)
+        }
+        guard samples != nil, stageNames.count < 32 else { return nil }
+        stageNames.append(name); return (stageNames.count - 1) * 2
+    }
+    private func timeStage(_ p: MTLRenderPassDescriptor, _ name: String) {
+        guard let i = stage(name) else { return }
+        let a = p.sampleBufferAttachments[0]!; a.sampleBuffer = samples; a.startOfVertexSampleIndex = i; a.endOfFragmentSampleIndex = i + 1
+        a.endOfVertexSampleIndex = MTLCounterDontSample; a.startOfFragmentSampleIndex = MTLCounterDontSample
+    }
+    private func collect() {
+        guard profile, let b = samples, let d = try? b.resolveCounterRange(0..<stageNames.count * 2) else { return }
+        d.withUnsafeBytes { p in let t = p.bindMemory(to: UInt64.self); for (i, n) in stageNames.enumerated() { stageMs[n, default: 0] += Double(t[i * 2 + 1] &- t[i * 2]) / 1e6 } }
+        stageNames = []
+    }
+    /// Objects drawn in the last frame, by view (0 is the camera, the rest are shadows), as thousands of triangles.
+    func triangles() -> [Int] {
+        let a = argBufs[(frameNo + 2) % 3].contents().assumingMemoryBound(to: UInt32.self)
+        return (0..<Self.views).map { v in (0..<slots.count).reduce(0) { let k = (v * slots.count + $1) * 5; return $0 + Int(a[k]) * Int(a[k + 1]) / 3 } / 1000 }
+    }
+
+    init(world: BeachWorld) {
+        guard let d = MTLCreateSystemDefaultDevice(), let q = d.makeCommandQueue() else { fail("This needs a Mac with Metal.") }
+        dev = d; queue = q; land = world.land
+        func ds(_ f: MTLCompareFunction, _ write: Bool) -> MTLDepthStencilState { let x = MTLDepthStencilDescriptor(); x.depthCompareFunction = f; x.isDepthWriteEnabled = write; return d.makeDepthStencilState(descriptor: x)! }
+        depthOn = ds(.greater, true); depthSky = ds(.greaterEqual, false); depthOff = ds(.always, false); depthShadow = ds(.lessEqual, true)
+        do {
+            let src = try ["scene", "walk"].map { try String(contentsOf: Bundle.module.url(forResource: $0, withExtension: "metal", subdirectory: "Shaders")!, encoding: .utf8) }.joined(separator: "\n")
+            let lib = try d.makeLibrary(source: src, options: nil)
+            func rp(_ name: String, _ v: String, _ f: String?, _ colors: [MTLPixelFormat], depth: Bool = true, clampZ: Bool = false) throws {
+                let p = MTLRenderPipelineDescriptor()
+                p.vertexFunction = lib.makeFunction(name: v)!; if let f { p.fragmentFunction = lib.makeFunction(name: f)! }
+                for (i, c) in colors.enumerated() { p.colorAttachments[i].pixelFormat = c }
+                if depth { p.depthAttachmentPixelFormat = .depth32Float }
+                render[name] = try d.makeRenderPipelineState(descriptor: p)
+            }
+            let g: [MTLPixelFormat] = [.rgba16Float, .rg16Float]
+            try rp("ground", "groundVertex", "groundFragment", g); try rp("obj", "objVertex", "objFragment", g); try rp("card", "cardVertex", "cardFragment", g)
+            try rp("sky", "fullVertex", "skyFragment", g); try rp("sea", "seaVertex", "seaFragment", g, depth: false); try rp("shadow", "shadowVertex", nil, [])
+            try rp("bake", "bakeVertex", "bakeFragment", [.rgba8Unorm, .rgba8Unorm]); try rp("finish", "fullVertex", "finishFragment", [.rgba16Float], depth: false)
+            for n in ["cull", "contact", "applyContact", "shrink", "bakeSky"] { compute[n] = try d.makeComputePipelineState(function: lib.makeFunction(name: n)!) }
+        } catch { fail("Shader error: \(error)") }
+        loadGround(); loadObjects(world); bakeSky()
+    }
+
+    private func texture(_ w: Int, _ h: Int, _ f: MTLPixelFormat, mips: Bool = false, layers: Int = 1, shared: Bool = false, target: Bool = false) -> MTLTexture {
+        let d = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: f, width: w, height: h, mipmapped: mips)
+        if layers > 1 { d.textureType = .type2DArray; d.arrayLength = layers }
+        d.usage = target ? [.shaderRead, .renderTarget, .shaderWrite] : [.shaderRead, .shaderWrite]
+        if f == .depth32Float { d.usage = [.shaderRead, .renderTarget] }
+        d.storageMode = shared ? .shared : .private
+        guard let t = dev.makeTexture(descriptor: d) else { fail("Out of GPU memory") }
+        return t
+    }
+    private func now(_ body: (MTLCommandBuffer) -> Void) { let cb = queue.makeCommandBuffer()!; body(cb); cb.commit(); cb.waitUntilCompleted(); if let e = cb.error { fail("GPU error: \(e)") } }
+    private func mipmap(_ t: [MTLTexture]) { now { cb in let b = cb.makeBlitCommandEncoder()!; t.forEach { b.generateMipmaps(for: $0) }; b.endEncoding() } }
+
+    // MARK: Ground
+
+    private var fineHeights: [Float] = [], fineN = 0
+    private func loadGround() {
+        func build(_ N: Int, _ o: V2, _ c: Float, _ f: @escaping (V2) -> Float) -> (MTLTexture, MTLTexture, [Float]) {
+            var hs = [Float](repeating: 0, count: N * N), ns = [Float16](repeating: 0, count: N * N * 4)
+            hs.withUnsafeMutableBufferPointer { b in nonisolated(unsafe) let p = b.baseAddress!
+                DispatchQueue.concurrentPerform(iterations: N) { z in for x in 0..<N { p[z * N + x] = f(o + V2(Float(x), Float(z)) * c) } } }
+            let land = self.land
+            hs.withUnsafeBufferPointer { hb in ns.withUnsafeMutableBufferPointer { nb in
+                nonisolated(unsafe) let p = hb.baseAddress!, q = nb.baseAddress!
+                DispatchQueue.concurrentPerform(iterations: N) { z in for x in 0..<N {
+                    let dx = p[z * N + min(x + 1, N - 1)] - p[z * N + max(x - 1, 0)], dz = p[min(z + 1, N - 1) * N + x] - p[max(z - 1, 0) * N + x]
+                    let n = normalize(V3(-dx, 2 * c, -dz)), i = (z * N + x) * 4
+                    q[i] = Float16(n.x); q[i + 1] = Float16(n.z); q[i + 2] = Float16(p[z * N + x]); q[i + 3] = Float16(land.biome(o + V2(Float(x), Float(z)) * c))
+                } }
+            } }
+            let ht = texture(N, N, .r32Float, shared: true), nt = texture(N, N, .rgba16Float, mips: true, shared: true), r = MTLRegionMake2D(0, 0, N, N)
+            ht.replace(region: r, mipmapLevel: 0, withBytes: hs, bytesPerRow: N * 4); nt.replace(region: r, mipmapLevel: 0, withBytes: ns, bytesPerRow: N * 8)
+            return (ht, nt, hs)
+        }
+        fineN = land.patchCells
+        let a = build(fineN, land.patchMin, land.patchSize / Float(fineN - 1)) { self.land.drawnHeight($0) }
+        nearH = a.0; nearN = a.1; fineHeights = a.2
+        let b = build(land.n, land.origin, land.cell) { self.land.height($0) }
+        farH = b.0; farN = b.1; mipmap([nearN, farN])
+
+        // One flat grid, used by every ring. Rings leave a hole where the finer ring sits.
+        let H = 128, W = H * 2 + 1
+        var v: [V2] = [], full: [UInt32] = [], ring: [UInt32] = []
+        for z in 0..<W { for x in 0..<W { v.append(V2(Float(x - H), Float(z - H))) } }
+        for z in 0..<(W - 1) { for x in 0..<(W - 1) {
+            let k = UInt32(z * W + x), q = [k, k + UInt32(W), k + 1, k + 1, k + UInt32(W), k + UInt32(W) + 1]
+            full += q
+            if !(x >= 67 && x < W - 1 - 67 && z >= 67 && z < W - 1 - 67) { ring += q }
+        } }
+        grid = dev.makeBuffer(bytes: v, length: v.count * 8)!; gridIdx = dev.makeBuffer(bytes: full, length: full.count * 4)!; ringIdx = dev.makeBuffer(bytes: ring, length: ring.count * 4)!
+        gridCount = full.count; ringCount = ring.count
+    }
+    /// Height of the ground under a point, exactly as drawn near the start.
+    func ground(_ p: V2) -> Float {
+        let g = (p - land.patchMin) / land.patchSize * Float(fineN - 1)
+        if g.x < 1 || g.y < 1 || g.x > Float(fineN - 2) || g.y > Float(fineN - 2) { return coarse(p) }
+        let x = Int(g.x), y = Int(g.y), f = g - V2(Float(x), Float(y)), k = y * fineN + x
+        return mix(mix(fineHeights[k], fineHeights[k + 1], f.x), mix(fineHeights[k + fineN], fineHeights[k + fineN + 1], f.x), f.y)
+    }
+
+    /// The same smooth curve the shader draws through the coarse grid.
+    private func coarse(_ p: V2) -> Float {
+        let g = (p - land.origin) / land.cell, i = V2(floorf(g.x), floorf(g.y)), f = g - i
+        func w(_ t: Float) -> [Float] { let a = 1 - t; return [a * a * a / 6, (3 * t * t * t - 6 * t * t + 4) / 6, (3 * a * a * a - 6 * a * a + 4) / 6, t * t * t / 6] }
+        let wx = w(f.x), wy = w(f.y); var s: Float = 0
+        for y in 0..<4 { for x in 0..<4 { s += wx[x] * wy[y] * land.height(land.origin + (i + V2(Float(x - 1), Float(y - 1))) * land.cell) } }
+        return s
+    }
+
+    // MARK: Objects
+
+    private func loadObjects(_ world: BeachWorld) {
+        struct Source { var lods: [Mesh], ends: [Float], card: Bool }
+        func g(_ n: String) -> Range<Int> { world.groups[n]! }
+        var src: [Int: Source] = [:]
+        // Fewer, larger leaves stand in for many small ones as things get farther away.
+        for (k, i) in g("trees").enumerated() {
+            let H: [Float] = [15, 18, 13, 20, 16], S: [Float] = [1.1, 0.9, 1.4, 0.9, 1.2]
+            func lod(_ n: Int, _ s: Float, _ shaped: Bool = false) -> Mesh { broadleaf(height: H[k], spread: S[k], leaves: n, leafSize: s, seed: 60 + k, shaped: shaped, soft: true) }
+            src[i] = Source(lods: [lod(46_000, 0.36, true), lod(20_000, 0.56), lod(4_600, 1.12)], ends: [17, 48, 100, 9000], card: true)
+        }
+        for (k, i) in g("shrubs").enumerated() {
+            func lod(_ n: Int, _ s: Float, _ shaped: Bool = false) -> Mesh { broadleaf(height: 2.6, spread: 1.5, leaves: n, leafSize: s, seed: 90 + k, flowers: k == 1 ? 0.05 : k == 3 ? 0.02 : 0, shaped: shaped, soft: true) }
+            src[i] = Source(lods: [lod(10_000, 0.165, true), lod(3_600, 0.27), lod(520, 0.75)], ends: [13, 34, 190], card: false)
+        }
+        for i in g("palms") { src[i] = Source(lods: [world.meshes[i]], ends: [150, 9000], card: true) }
+        for (k, i) in g("rocks").enumerated() { src[i] = Source(lods: [world.meshes[i], boulder(seed: 30 + k, detail: 26)], ends: [14, 500], card: false) }
+        for i in g("grass") { src[i] = Source(lods: [world.meshes[i]], ends: [130], card: false) }
+        for i in g("ferns") { src[i] = Source(lods: [world.meshes[i]], ends: [150], card: false) }
+        for n in ["plane", "stones"] { for i in g(n) { src[i] = Source(lods: [world.meshes[i]], ends: [2000], card: false) } }
+
+        var meshes: [Mesh] = [], kinds: [KindData] = [], kindOf: [Int: Int] = [:], layers: [UInt32] = [], cardKinds: [(Int, Mesh)] = []
+        var counts = [Int: Int](); for p in world.place { counts[p.mesh, default: 0] += 1 }
+        var quad = Mesh()
+        for (x, y) in [(-1, -1), (1, -1), (1, 1), (-1, 1)] as [(Float, Float)] { quad.v.append(Vertex(V3(x, y, 0), V3(0, 0, 1), .leaf)) }
+        quad.i = [0, 1, 2, 0, 2, 3]; meshes.append(quad)
+        var refs: [(mesh: Int, capacity: Int, card: Bool)] = []
+        for i in src.keys.sorted() {
+            let s = src[i]!; var k = KindData()
+            for (j, e) in s.ends.enumerated() { k.lodEnd[j] = e }
+            k.firstSlot = UInt32(refs.count); k.lods = UInt32(s.ends.count)
+            var lo = V3(repeating: 1e9), hi = V3(repeating: -1e9); for v in s.lods[0].v { lo = min(lo, v.p); hi = max(hi, v.p) }
+            k.midY = (lo.y + hi.y) / 2
+            k.radius = s.lods[0].v.reduce(Float(0)) { max($0, length($1.p - V3(0, k.midY, 0))) }
+            for m in s.lods { refs.append((meshes.count, counts[i] ?? 0, false)); meshes.append(m) }
+            if s.card { layers.append(UInt32(cardKinds.count)); cardKinds.append((kinds.count, s.lods.count > 1 ? s.lods[1] : s.lods[0])); refs.append((0, counts[i] ?? 0, true)) } else { layers.append(0) }
+            kindOf[i] = kinds.count; kinds.append(k)
+        }
+        let stride = MemoryLayout<Vertex>.stride, nv = meshes.reduce(0) { $0 + $1.v.count }, ni = meshes.reduce(0) { $0 + $1.i.count }
+        vb = dev.makeBuffer(length: nv * stride)!; ib = dev.makeBuffer(length: ni * 4)!
+        var vo = 0, io = 0, where_: [(Int, Int, Int)] = []
+        for m in meshes {
+            m.v.withUnsafeBytes { vb.contents().advanced(by: vo * stride).copyMemory(from: $0.baseAddress!, byteCount: $0.count) }
+            m.i.withUnsafeBytes { ib.contents().advanced(by: io * 4).copyMemory(from: $0.baseAddress!, byteCount: $0.count) }
+            where_.append((io, m.i.count, vo)); vo += m.v.count; io += m.i.count
+        }
+        slots = refs.map { let q = where_[$0.mesh]; return Slot(start: UInt32(q.0), count: UInt32(q.1), base: Int32(q.2), capacity: $0.capacity, card: $0.card) }
+        var at: UInt32 = 0
+        for _ in 0..<Self.views { for s in slots { slotBase.append(at); at += UInt32(s.capacity) } }
+        idBuf = dev.makeBuffer(length: Int(at) * 4, options: .storageModePrivate)!
+        argBufs = (0..<3).map { _ in dev.makeBuffer(length: slots.count * Self.views * 20)! }
+        let data = world.place.compactMap { p -> PlacedData? in
+            guard let k = kindOf[p.mesh] else { return nil }
+            return PlacedData(pos: MTLPackedFloat3Make(p.pos.x, p.pos.y, p.pos.z), angle: p.angle, scale: p.scale, shade: p.shade, kind: UInt32(k))
+        }
+        placedCount = data.count
+        placed = dev.makeBuffer(bytes: data, length: data.count * MemoryLayout<PlacedData>.stride)!
+        kindBuf = dev.makeBuffer(bytes: kinds, length: kinds.count * MemoryLayout<KindData>.stride)!
+        layerBuf = dev.makeBuffer(bytes: layers, length: layers.count * 4)!
+        bakeCards(cardKinds.map { (kinds[$0.0], $0.1) }, stride: stride)
+        bakeCanopy(world)
+        print("  \(ni / 3 / 1000)k unique triangles, \(data.count) objects, \(slots.count) kinds and detail levels")
+    }
+
+    private func bakeCards(_ list: [(KindData, Mesh)], stride: Int) {
+        let S = 384
+        cards = texture(S * 16, S * 3, .rgba8Unorm, mips: true, layers: list.count, target: true); cardNormals = texture(S * 16, S * 3, .rgba8Unorm, mips: true, layers: list.count, target: true)
+        let z = texture(S * 16, S * 3, .depth32Float)
+        for (layer, (k, m)) in list.enumerated() {
+            let v = dev.makeBuffer(bytes: m.v, length: m.v.count * stride)!, i = dev.makeBuffer(bytes: m.i, length: m.i.count * 4)!
+            now { cb in
+                let p = MTLRenderPassDescriptor()
+                for (j, t) in [cards!, cardNormals!].enumerated() { p.colorAttachments[j].texture = t; p.colorAttachments[j].slice = layer; p.colorAttachments[j].loadAction = .clear; p.colorAttachments[j].storeAction = .store; p.colorAttachments[j].clearColor = MTLClearColorMake(0, 0, 0, 0) }
+                p.depthAttachment.texture = z; p.depthAttachment.clearDepth = 1; p.depthAttachment.loadAction = .clear
+                let e = cb.makeRenderCommandEncoder(descriptor: p)!
+                e.setRenderPipelineState(render["bake"]!); e.setDepthStencilState(depthShadow); e.setVertexBuffer(v, offset: 0, index: 1)
+                for el in 0..<3 { for az in 0..<16 {
+                    let a = Float(az) / 16 * 2 * .pi, u = Float(el) * .pi / 6, d = V3(cosf(a) * cosf(u), sinf(u), sinf(a) * cosf(u)), right = V3(sinf(a), 0, -cosf(a))
+                    var top = cross(right, -d); if top.y < 0 { top = -top }
+                    let c = V3(0, k.midY, 0), R = k.radius
+                    var b = BakeView(m: M4(rows: [SIMD4(right / R, -dot(right, c) / R), SIMD4(top / R, -dot(top, c) / R), SIMD4(-d / (2 * R), dot(d, c) / (2 * R) + 0.5), SIMD4(0, 0, 0, 1)]), info: SIMD4(d, 0))
+                    e.setViewport(MTLViewport(originX: Double(az * S), originY: Double(el * S), width: Double(S), height: Double(S), znear: 0, zfar: 1))
+                    e.setScissorRect(MTLScissorRect(x: az * S, y: el * S, width: S, height: S))
+                    e.setVertexBytes(&b, length: MemoryLayout<BakeView>.stride, index: 0); e.setFragmentBytes(&b, length: MemoryLayout<BakeView>.stride, index: 0)
+                    e.drawIndexedPrimitives(type: .triangle, indexCount: m.i.count, indexType: .uint32, indexBuffer: i, indexBufferOffset: 0)
+                } }
+                e.endEncoding()
+            }
+        }
+        mipmap([cards, cardNormals])
+    }
+
+    private let canopyMin = V2(-520, -1030), canopySize: Float = 1100
+    private func bakeCanopy(_ world: BeachWorld) {
+        let N = 1024; var c = [Float](repeating: 0, count: N * N)
+        let trees = world.groups["trees"]!, k = Float(N) / canopySize
+        for p in world.place where trees.contains(p.mesh) {
+            let q = (V2(p.pos.x, p.pos.z) - canopyMin) * k, r = 7.5 * p.scale * k
+            if q.x < -r || q.y < -r || q.x > Float(N) + r || q.y > Float(N) + r { continue }
+            for y in max(0, Int(q.y - r))..<max(0, min(N, Int(q.y + r) + 1)) { for x in max(0, Int(q.x - r))..<max(0, min(N, Int(q.x + r) + 1)) {
+                let d = length(V2(Float(x), Float(y)) - q) / r; if d < 1 { c[y * N + x] += (1 - d * d) * 0.75 }
+            } }
+        }
+        let b = c.map { UInt8(255 * (1 - expf(-$0 * 1.3))) }
+        canopy = texture(N, N, .r8Unorm, shared: true)
+        canopy.replace(region: MTLRegionMake2D(0, 0, N, N), mipmapLevel: 0, withBytes: b, bytesPerRow: N)
+    }
+
+    private func bakeSky() {
+        look.day = 1; look.groundTint = SIMD4(1, 1, 1, 0); look.pad0 = 1      // the station is not parked in this sky
+        look.keyDir = SIMD4(normalize(V3(-0.72, 0.62, 0.42)), 0); look.keyColor = SIMD4(2.55, 2.28, 1.86, 0)
+        look.zenith = SIMD4(0.035, 0.150, 0.60, 0); look.horizon = SIMD4(0.40, 0.68, 0.98, 0)
+        look.exposure = 0.66; look.contrast = 0.22; look.bloom = 0.05; look.peak = 1
+        sky = texture(8192, 2048, .rgba16Float, mips: true)
+        for strip in Swift.stride(from: 0, to: 2048, by: 256) {
+            var u = look; u.sampleBase = UInt32(strip)
+            now { cb in let e = cb.makeComputeCommandEncoder()!; e.setComputePipelineState(compute["bakeSky"]!); e.setTexture(sky, index: 0); e.setBytes(&u, length: MemoryLayout<Uniforms>.stride, index: 0)
+                e.dispatchThreads(MTLSize(width: 8192, height: 256, depth: 1), threadsPerThreadgroup: MTLSize(width: 8, height: 8, depth: 1)); e.endEncoding() }
+        }
+        mipmap([sky])
+        shadowMap = texture(shadowSize, shadowSize, .depth32Float, layers: 4)
+    }
+
+    // MARK: Drawing
+
+    /// scale is the share of full resolution that is actually drawn before upscaling.
+    func resize(_ W: Int, _ H: Int, scale: Float) {
+        let a = Int(Float(W) * scale), b = Int(Float(H) * scale)
+        if W == outW && H == outH && a == w && b == h { return }
+        for _ in 0..<2 { frames.wait() }; defer { for _ in 0..<2 { frames.signal() } }
+        outW = W; outH = H; w = a; h = b; prevPlain = nil
+        color = texture(w, h, .rgba16Float, target: true); color2 = texture(w, h, .rgba16Float, target: true); motion = texture(w, h, .rg16Float, target: true)
+        depth = texture(w, h, .depth32Float); ao = texture((w + 1) / 2, (h + 1) / 2, .r8Unorm); smoothOut = texture(W, H, .rgba16Float, target: true)
+        small = [4, 4, 16, 16].map { texture(max(1, W / $0), max(1, H / $0), .rgba16Float) }
+        let d = MTLFXTemporalScalerDescriptor()
+        d.inputWidth = w; d.inputHeight = h; d.outputWidth = W; d.outputHeight = H
+        d.colorTextureFormat = .rgba16Float; d.depthTextureFormat = .depth32Float; d.motionTextureFormat = .rg16Float; d.outputTextureFormat = .rgba16Float
+        scaler = MTLFXTemporalScalerDescriptor.supportsDevice(dev) ? d.makeTemporalScaler(device: dev) : nil
+        if scaler == nil { print("  MetalFX is not available, so edges will not be smoothed") }
+    }
+
+    private func halton(_ i: Int, _ b: Int) -> Float { var f: Float = 1, r: Float = 0, k = i; while k > 0 { f /= Float(b); r += f * Float(k % b); k /= b }; return r }
+    private static func planes(_ m: M4, far: Bool) -> (SIMD4<Float>, SIMD4<Float>, SIMD4<Float>, SIMD4<Float>, SIMD4<Float>) {
+        let t = m.transpose, r = (t.columns.0, t.columns.1, t.columns.3)
+        func n(_ p: SIMD4<Float>) -> SIMD4<Float> { p / max(length(V3(p.x, p.y, p.z)), 1e-9) }
+        return (n(r.2 + r.0), n(r.2 - r.0), n(r.2 + r.1), n(r.2 - r.1), far ? SIMD4(0, 0, 0, 1e9) : n(r.2))
+    }
+
+    func draw(_ cam: Camera, time: Float, into target: MTLTexture, present: MTLDrawable? = nil, peak: Float = 1) {
+        frames.wait()
+        let near: Float = 0.06, f = 1 / tanf(cam.fov / 2 * .pi / 180), aspect = Float(w) / Float(h)
+        let fwd = V3(sinf(cam.yaw) * cosf(cam.pitch), sinf(cam.pitch), -cosf(cam.yaw) * cosf(cam.pitch)), right = V3(cosf(cam.yaw), 0, sinf(cam.yaw)), up = cross(right, fwd)
+        let view = M4(rows: [SIMD4(right, -dot(right, cam.eye)), SIMD4(up, -dot(up, cam.eye)), SIMD4(-fwd, dot(fwd, cam.eye)), SIMD4(0, 0, 0, 1)])
+        // Reversed depth with no far limit keeps precision for both your hands and the far peak.
+        func proj(_ j: V2) -> M4 { M4(rows: [SIMD4(f / aspect, 0, -j.x, 0), SIMD4(0, f, -j.y, 0), SIMD4(0, 0, 0, near), SIMD4(0, 0, -1, 0)]) }
+        let jp = scaler == nil ? V2(0, 0) : V2(halton(frameNo % 16 + 1, 2) - 0.5, halton(frameNo % 16 + 1, 3) - 0.5)
+        let plain = proj(V2(0, 0)) * view, jittered = proj(V2(2 * jp.x / Float(w), -2 * jp.y / Float(h))) * view
+        var F = FrameData()
+        F.viewProj = jittered; F.plainViewProj = plain; F.prevViewProj = prevPlain ?? plain; F.invViewProj = jittered.inverse
+        F.eye = SIMD4(cam.eye, time); F.prev = SIMD4(prevEye, prevPlain == nil ? time : prevTime); F.size = SIMD4(Float(w), Float(h), near, Float(frameNo))
+        F.cascade = SIMD4(cascadeHalf[0], cascadeHalf[1], cascadeHalf[2], cascadeHalf[3])
+        F.patchBox = SIMD4(land.patchMin.x, land.patchMin.y, 1 / land.patchSize, Float(fineN)); F.farBox = SIMD4(land.origin.x, land.origin.y, 1 / land.size, Float(land.n)); F.canopyBox = SIMD4(canopyMin.x, canopyMin.y, 1 / canopySize, 1024)
+
+        // Near shadows follow every frame. Far ones are redrawn only after walking some distance, because the sun is still.
+        let L = V3(look.keyDir.x, look.keyDir.y, look.keyDir.z), sx = normalize(cross(V3(0, 1, 0), L)), sy = cross(L, sx)
+        var fresh: [Int] = [], budget = 1
+        for c in 0..<4 {
+            let half = cascadeHalf[c], first = cascadeEye[c].x > 1e8
+            if c > 0 { guard first || (length(cam.eye - cascadeEye[c]) > half * 0.05 && budget > 0) else { continue }; if !first { budget -= 1 } }
+            let texel = half * 2 / Float(shadowSize), cx = (dot(sx, cam.eye) / texel).rounded() * texel, cy = (dot(sy, cam.eye) / texel).rounded() * texel, deepness: Float = half + 420
+            cascadeM[c] = M4(rows: [SIMD4(sx / half, -cx / half), SIMD4(sy / half, -cy / half), SIMD4(-L / (2 * deepness), dot(L, cam.eye) / (2 * deepness) + 0.5), SIMD4(0, 0, 0, 1)])
+            cascadeEye[c] = cam.eye; fresh.append(c)
+        }
+        F.shadow = (cascadeM[0], cascadeM[1], cascadeM[2], cascadeM[3])
+        var U = look; U.peak = peak
+
+        let cb = queue.makeCommandBuffer()!, args = argBufs[frameNo % 3], S = slots.count, FS = MemoryLayout<FrameData>.stride, US = MemoryLayout<Uniforms>.stride
+        let ap = args.contents().assumingMemoryBound(to: UInt32.self)
+        for v in 0..<Self.views { for (s, q) in slots.enumerated() {
+            let k = (v * S + s) * 5; ap[k] = q.count; ap[k + 1] = 0; ap[k + 2] = q.start; ap[k + 3] = UInt32(bitPattern: q.base); ap[k + 4] = slotBase[v * S + s]
+        } }
+        let ce = cb.makeComputeCommandEncoder()!
+        ce.setComputePipelineState(compute["cull"]!); ce.setBuffer(placed, offset: 0, index: 0); ce.setBuffer(kindBuf, offset: 0, index: 1); ce.setBuffer(args, offset: 0, index: 3); ce.setBuffer(idBuf, offset: 0, index: 4)
+        func cull(_ c: CullData) { var c = c; c.count = UInt32(placedCount); ce.setBytes(&c, length: MemoryLayout<CullData>.stride, index: 2); ce.dispatchThreads(MTLSize(width: placedCount, height: 1, depth: 1), threadsPerThreadgroup: MTLSize(width: 64, height: 1, depth: 1)) }
+        cull(CullData(plane: Self.planes(plain, far: false), eye: SIMD4(cam.eye, 0), lodScale: 1))
+        for c in fresh { cull(CullData(plane: Self.planes(cascadeM[c], far: true), eye: SIMD4(cam.eye, 0), firstSlot: UInt32((c + 1) * S), minLod: cascadeLod[c], reach: cascadeHalf[c] * 1.5 + 60, shadowPass: 1)) }
+        ce.endEncoding()
+
+        for c in fresh {
+            let p = MTLRenderPassDescriptor(); p.depthAttachment.texture = shadowMap; p.depthAttachment.slice = c; p.depthAttachment.loadAction = .clear; p.depthAttachment.clearDepth = 1; p.depthAttachment.storeAction = .store; timeStage(p, "shadow \(c)")
+            let e = cb.makeRenderCommandEncoder(descriptor: p)!
+            e.setRenderPipelineState(render["shadow"]!); e.setDepthStencilState(depthShadow); e.setDepthClipMode(.clamp); e.setDepthBias(0, slopeScale: 1.5, clamp: 0.002)
+            var t = time; e.setVertexBytes(&cascadeM[c], length: 64, index: 0); e.setVertexBuffer(vb, offset: 0, index: 1); e.setVertexBuffer(placed, offset: 0, index: 2); e.setVertexBuffer(idBuf, offset: 0, index: 3); e.setVertexBytes(&t, length: 4, index: 4)
+            for (s, q) in slots.enumerated() where !q.card { e.drawIndexedPrimitives(type: .triangle, indexType: .uint32, indexBuffer: ib, indexBufferOffset: 0, indirectBuffer: args, indirectBufferOffset: ((c + 1) * S + s) * 20) }
+            e.endEncoding()
+        }
+
+        let p = MTLRenderPassDescriptor()
+        for (j, t) in [color!, motion!].enumerated() { p.colorAttachments[j].texture = t; p.colorAttachments[j].loadAction = .dontCare; p.colorAttachments[j].storeAction = .store }
+        p.depthAttachment.texture = depth; p.depthAttachment.loadAction = .clear; p.depthAttachment.clearDepth = 0; p.depthAttachment.storeAction = .store; timeStage(p, "world")
+        let e = cb.makeRenderCommandEncoder(descriptor: p)!
+        e.setDepthStencilState(depthOn); e.setVertexBytes(&F, length: FS, index: 0); e.setFragmentBytes(&F, length: FS, index: 0); e.setFragmentBytes(&U, length: US, index: 1)
+        e.setFragmentTexture(sky, index: 4); e.setFragmentTexture(shadowMap, index: 5); e.setFragmentTexture(canopy, index: 6)
+        e.setVertexBuffer(vb, offset: 0, index: 1); e.setVertexBuffer(placed, offset: 0, index: 2); e.setVertexBuffer(idBuf, offset: 0, index: 3); e.setVertexBuffer(kindBuf, offset: 0, index: 4); e.setVertexBuffer(layerBuf, offset: 0, index: 5)
+        for card in [false, true] {
+            e.setRenderPipelineState(render[card ? "card" : "obj"]!)
+            if card { e.setFragmentTexture(cards, index: 0); e.setFragmentTexture(cardNormals, index: 1) }
+            for (s, q) in slots.enumerated() where q.card == card { e.drawIndexedPrimitives(type: .triangle, indexType: .uint32, indexBuffer: ib, indexBufferOffset: 0, indirectBuffer: args, indirectBufferOffset: s * 20) }
+        }
+        e.setRenderPipelineState(render["ground"]!); e.setVertexBuffer(grid, offset: 0, index: 1); e.setVertexTexture(nearH, index: 0); e.setVertexTexture(farH, index: 1); e.setFragmentTexture(nearN, index: 2); e.setFragmentTexture(farN, index: 3)
+        e.drawIndexedPrimitives(type: .triangle, indexCount: gridCount, indexType: .uint32, indexBuffer: gridIdx, indexBufferOffset: 0, instanceCount: 1, baseVertex: 0, baseInstance: 0)
+        e.drawIndexedPrimitives(type: .triangle, indexCount: ringCount, indexType: .uint32, indexBuffer: ringIdx, indexBufferOffset: 0, instanceCount: 9, baseVertex: 0, baseInstance: 1)
+        e.setRenderPipelineState(render["sky"]!); e.setDepthStencilState(depthSky); e.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: 3)
+        e.endEncoding()
+
+        func pass(_ name: String, _ tex: [MTLTexture], _ W: Int, _ H: Int) {
+            let k = cb.makeComputeCommandEncoder()!; k.setComputePipelineState(compute[name]!); for (i, t) in tex.enumerated() { k.setTexture(t, index: i) }
+            k.setBytes(&F, length: FS, index: 0); k.dispatchThreads(MTLSize(width: W, height: H, depth: 1), threadsPerThreadgroup: MTLSize(width: 8, height: 8, depth: 1)); k.endEncoding()
+        }
+        pass("contact", [depth, ao], ao.width, ao.height); pass("applyContact", [color, ao, color2], w, h)
+
+        let wp = MTLRenderPassDescriptor()
+        for (j, t) in [color2!, motion!].enumerated() { wp.colorAttachments[j].texture = t; wp.colorAttachments[j].loadAction = .load; wp.colorAttachments[j].storeAction = .store }
+        timeStage(wp, "sea")
+        let we = cb.makeRenderCommandEncoder(descriptor: wp)!
+        we.setRenderPipelineState(render["sea"]!); we.setVertexBytes(&F, length: FS, index: 0); we.setFragmentBytes(&F, length: FS, index: 0); we.setFragmentBytes(&U, length: US, index: 1)
+        for (i, t) in [depth!, color!, nearN!, farN!, sky!, shadowMap!].enumerated() { we.setFragmentTexture(t, index: i) }
+        we.drawPrimitives(type: .triangleStrip, vertexStart: 0, vertexCount: 4); we.endEncoding()
+
+        var final: MTLTexture = color2
+        if let s = scaler {
+            s.colorTexture = color2; s.depthTexture = depth; s.motionTexture = motion; s.outputTexture = smoothOut; s.isDepthReversed = true
+            s.jitterOffsetX = -jp.x; s.jitterOffsetY = -jp.y; s.motionVectorScaleX = 1; s.motionVectorScaleY = 1; s.reset = prevPlain == nil; s.preExposure = 1
+            s.encode(commandBuffer: cb); final = smoothOut
+        }
+        pass("shrink", [final, small[0]], small[0].width, small[0].height)
+        MPSImageGaussianBlur(device: dev, sigma: Float(outW) * 0.0012 / 4 * 2).encode(commandBuffer: cb, sourceTexture: small[0], destinationTexture: small[1])
+        pass("shrink", [small[1], small[2]], small[2].width, small[2].height)
+        MPSImageGaussianBlur(device: dev, sigma: Float(outW) * 0.012 / 16).encode(commandBuffer: cb, sourceTexture: small[2], destinationTexture: small[3])
+        let fp = MTLRenderPassDescriptor(); fp.colorAttachments[0].texture = target; fp.colorAttachments[0].loadAction = .dontCare; fp.colorAttachments[0].storeAction = .store
+        timeStage(fp, "finish")
+        let fe = cb.makeRenderCommandEncoder(descriptor: fp)!
+        fe.setRenderPipelineState(render["finish"]!); for (i, t) in [final, small[1], small[3]].enumerated() { fe.setFragmentTexture(t, index: i) }
+        fe.setFragmentBytes(&U, length: US, index: 0); fe.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: 3); fe.endEncoding()
+        if let present { cb.present(present) }
+        cb.addCompletedHandler { [self] b in
+            if let err = b.error { print("GPU error: \(err)") }
+            let ms = (b.gpuEndTime - b.gpuStartTime) * 1000
+            DispatchQueue.main.async { self.gpuMs = self.gpuMs == 0 ? ms : self.gpuMs * 0.95 + ms * 0.05 }
+            timings.append(ms); if timings.count > 4000 { timings.removeFirst(2000) }
+            frames.signal()
+        }
+        cb.commit()
+        prevPlain = plain; prevTime = time; prevEye = cam.eye; frameNo += 1
+        if present == nil { cb.waitUntilCompleted(); collect() }
+    }
+    func cut() { prevPlain = nil }
+    func target(_ W: Int, _ H: Int) -> MTLTexture {
+        let d = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .rgba16Float, width: W, height: H, mipmapped: false); d.usage = [.renderTarget, .shaderRead]; d.storageMode = .shared; return dev.makeTexture(descriptor: d)!
+    }
+    func save(_ t: MTLTexture, _ url: URL) {
+        var a = [Float16](repeating: 0, count: t.width * t.height * 4); t.getBytes(&a, bytesPerRow: t.width * 8, from: MTLRegionMake2D(0, 0, t.width, t.height), mipmapLevel: 0)
+        Renderer.writePNG(a.map { Float($0) }, t.width, t.height, url)
+    }
+}

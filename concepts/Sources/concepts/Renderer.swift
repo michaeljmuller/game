@@ -146,12 +146,12 @@ final class Renderer {
             } }
             var px = [Float](repeating: 0, count: w * h * 4)
             out.getBytes(&px, bytesPerRow: w * 16, from: MTLRegionMake2D(0, 0, w, h), mipmapLevel: 0)
-            hdr ? writeHDR(px, w, h, url.appendingPathExtension("heic")) : writePNG(px, w, h, url.appendingPathExtension("png"))
+            hdr ? Renderer.writeHDR(px, w, h, url.appendingPathExtension("heic")) : Renderer.writePNG(px, w, h, url.appendingPathExtension("png"))
         }
         return secs
     }
 
-    private func writePNG(_ px: [Float], _ w: Int, _ h: Int, _ url: URL) {
+    static func writePNG(_ px: [Float], _ w: Int, _ h: Int, _ url: URL) {
         var o = [UInt16](repeating: 0, count: w * h * 4), clipped = 0
         for i in 0..<(w * h * 4) {
             if i % 4 == 3 { o[i] = 65535; continue }
@@ -167,7 +167,7 @@ final class Renderer {
         if !CGImageDestinationFinalize(dst) { fail("Cannot write \(url.path)") }
         print(String(format: "  standard: %.3f%% of color values at maximum", Double(clipped) / Double(w * h * 3) * 100))
     }
-    private func writeHDR(_ px: [Float], _ w: Int, _ h: Int, _ url: URL) {
+    static func writeHDR(_ px: [Float], _ w: Int, _ h: Int, _ url: URL) {
         var top: Float = 0, over = 0
         for i in 0..<(w * h) { let m = max(px[i * 4], px[i * 4 + 1], px[i * 4 + 2]); top = max(top, m); if m > 1 { over += 1 } }
         let img = CIImage(bitmapData: px.withUnsafeBytes { Data($0) }, bytesPerRow: w * 16, size: CGSize(width: w, height: h), format: .RGBAf,

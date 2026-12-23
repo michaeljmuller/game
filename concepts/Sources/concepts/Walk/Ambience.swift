@@ -1,0 +1,69 @@
+import AVFoundation
+import simd
+
+/// Gentle waves, a soft breeze, birds and footsteps, all made from noise and sine waves as they play.
+final class Ambience {
+    // Set by the game each frame, read by the audio thread.
+    var shore: Float = 0, forest: Float = 0, time: Float = 0
+    private var stepWanted = 0, stepDone = 0, stepWet = false
+    private var seed: UInt32 = 12345, t: Float = 0
+    private var low = (Float(0), Float(0)), mid = (Float(0), Float(0)), wind = (Float(0), Float(0)), stepLow: Float = 0, stepEnv: Float = 0
+    private struct Bird { var age: Float = 9, length: Float = 0, f0: Float = 0, f1: Float = 0, wobble: Float = 0, pan: Float = 0, gain: Float = 0, phase: Float = 0, left = 0, gap: Float = 0 }
+    private var birds = [Bird](repeating: Bird(), count: 4)
+    private var engine: AVAudioEngine?
+
+    /// How near are the water and the trees? Call a few times a second.
+    func listen(at p: V2, ground: (V2) -> Float) {
+        var near: Float = 90
+        for d: Float in [0, 4, 10, 20, 40, 70] where near > 89 { for a in 0..<8 where ground(p + V2(cosf(Float(a) * 0.785), sinf(Float(a) * 0.785)) * d) < 0.1 { near = d; break } }
+        shore += (expf(-near / 28) - shore) * 0.2; forest += (smooth(12, 75, near) * 0.8 + 0.2 - forest) * 0.2
+    }
+    func step(wet: Bool) { stepWet = wet; stepWanted += 1 }
+    private func rnd() -> Float { seed ^= seed << 13; seed ^= seed >> 17; seed ^= seed << 5; return Float(seed) / Float(UInt32.max) }
+
+    func fill(_ L: UnsafeMutablePointer<Float>, _ R: UnsafeMutablePointer<Float>, _ n: Int) {
+        let dt: Float = 1 / 48_000
+        if stepDone != stepWanted { stepDone = stepWanted; stepEnv = 1 }
+        for i in 0..<n {
+            t += dt; if t > 6283.185 { t -= 6283.185 }
+            let a = rnd() * 2 - 1, b = rnd() * 2 - 1
+            // Each wave swells, breaks with a hiss and slides back.
+            let swell = 0.5 + 0.5 * sinf(t * 0.62), swell2 = 0.5 + 0.5 * sinf(t * 0.41 + 1.7)
+            low.0 += (a - low.0) * 0.016; low.1 += (b - low.1) * 0.016; mid.0 += (a - mid.0) * 0.16; mid.1 += (b - mid.1) * 0.16
+            let rumble = 0.9 * (0.35 + 0.65 * swell2), hiss = 0.17 * swell * swell * swell + 0.022
+            var l = shore * (low.0 * rumble + (mid.0 - low.0) * hiss), r = shore * (low.1 * rumble + (mid.1 - low.1) * hiss)
+            let gust = 0.5 + 0.3 * sinf(t * 0.37) + 0.2 * sinf(t * 0.23 + 2)
+            let c = 0.02 + 0.03 * gust; wind.0 += (b - wind.0) * c; wind.1 += (a - wind.1) * c
+            let w = (0.10 + 0.16 * forest) * gust; l += wind.0 * w; r += wind.1 * w
+            for k in 0..<birds.count {
+                birds[k].age += dt
+                if birds[k].age > birds[k].length + birds[k].gap {
+                    if birds[k].left > 0 { birds[k].left -= 1; birds[k].age = 0 }
+                    else {
+                        let base = 2100 + 2600 * rnd()
+                        birds[k] = Bird(age: 0, length: 0.05 + 0.14 * rnd(), f0: base, f1: base * (0.72 + 0.65 * rnd()), wobble: rnd() < 0.4 ? 28 : 0, pan: rnd(), gain: 0.012 + 0.035 * rnd() * rnd(), phase: 0, left: 1 + Int(rnd() * 5), gap: 0.05 + 0.12 * rnd())
+                        birds[k].age = -(1.5 + 9 * rnd())
+                    }
+                }
+                let q = birds[k]
+                if q.age > 0 && q.age < q.length {
+                    let u = q.age / q.length, f = q.f0 + (q.f1 - q.f0) * u + 180 * sinf(q.age * q.wobble * 6.283)
+                    birds[k].phase += f * dt; if birds[k].phase > 1 { birds[k].phase -= 1 }
+                    let e = sinf(u * .pi), s = (sinf(birds[k].phase * 6.2832) + 0.18 * sinf(birds[k].phase * 12.566)) * e * e * q.gain * (0.25 + 0.75 * forest)
+                    l += s * (1 - q.pan * 0.8); r += s * (0.2 + q.pan * 0.8)
+                }
+            }
+            if stepEnv > 0.001 { stepEnv *= stepWet ? 0.99982 : 0.9996; stepLow += (a - stepLow) * (stepWet ? 0.22 : 0.10); let s = stepLow * stepEnv * (stepWet ? 0.16 : 0.12); l += s; r += s }
+            L[i] = tanhf(l * 1.5); R[i] = tanhf(r * 1.5)
+        }
+    }
+    func start() {
+        let e = AVAudioEngine(), f = AVAudioFormat(standardFormatWithSampleRate: 48_000, channels: 2)!
+        let node = AVAudioSourceNode(format: f) { [unowned self] _, _, n, list in
+            let b = UnsafeMutableAudioBufferListPointer(list)
+            fill(b[0].mData!.assumingMemoryBound(to: Float.self), b[1].mData!.assumingMemoryBound(to: Float.self), Int(n)); return noErr
+        }
+        e.attach(node); e.connect(node, to: e.mainMixerNode, format: f); e.mainMixerNode.outputVolume = 0.8
+        do { try e.start(); engine = e } catch { print("  no sound: \(error.localizedDescription)") }
+    }
+}
