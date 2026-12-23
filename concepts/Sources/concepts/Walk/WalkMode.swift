@@ -77,6 +77,7 @@ func walkMode() {
     case "movie": walkMovie(r, world: world, scale: 1, to: out.appendingPathComponent("walk.mp4"))
     case "animals": portraits(r)
     case "people": peoplePortraits(r)
+    case "gif": walkingGif(r)
     case "replay": replayLog(r)
     case "slow": reportSlow(r)
     case "here": redrawLatest(r)
@@ -91,7 +92,7 @@ func walkMode() {
         l.withUnsafeMutableBufferPointer { a in rr.withUnsafeMutableBufferPointer { b in s.fill(a.baseAddress!, b.baseAddress!, n) } }
         let peak = max(l.map(abs).max()!, rr.map(abs).max()!), rms = (l.reduce(0) { $0 + $1 * $1 } / Float(n)).squareRoot()
         print(String(format: "  12 seconds of sound: peak %.2f, average level %.3f, bad values %d", peak, rms, l.filter { !$0.isFinite }.count))
-    case let other?: fail("Unknown: walk \(other). Use shots, bench, check, shimmer, animals, people, replay, slow, here, twigs, movie or sound, or nothing to play.")
+    case let other?: fail("Unknown: walk \(other). Use shots, bench, check, shimmer, animals, people, gif, replay, slow, here, twigs, movie or sound, or nothing to play.")
     case nil: MainActor.assumeIsolated { runWalkWindow(r, world: world, scale: scale) }
     }
 }

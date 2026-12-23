@@ -1,3 +1,5 @@
+import ImageIO
+import UniformTypeIdentifiers
 import Foundation
 import Metal
 import simd
@@ -68,6 +70,27 @@ func redrawLatest(_ r: WalkRenderer) {
     let W = Int(q[10]), H = Int(q[11]), t = r.target(W, H), cam = Camera(eye: V3(Float(q[5]), Float(q[6]), Float(q[7])), yaw: Float(q[8]), pitch: Float(q[9])); r.resize(W, H, scale: Float(q[12])); r.cut()
     for k in 0..<60 { r.life?.update(1 / 60, player: cam.eye); r.draw(cam, time: Float(q[0]) + Float(k) / 60, into: t) }
     r.save(t, out.appendingPathComponent("walk-here.png")); print(String(format: "  %@ at %.0f s: %.1f, %.1f facing %.2f, looking up %.2f", name, q[0], q[5], q[7], q[8], q[9]))
+}
+
+/// Films the man who walks, from beside and a little ahead of him, and saves a moving picture that plays in any browser.
+func walkingGif(_ r: WalkRenderer) {
+    let W = 480, H = 640, frames = 125, t = r.target(W, H), q = r.people[0], away = V3(-90, 0, 0), url = out.appendingPathComponent("person-walking.gif"), still = out.appendingPathComponent("person-frame.png")
+    guard let life = r.life, let gif = CGImageDestinationCreateWithURL(url as CFURL, UTType.gif.identifier as CFString, frames, nil) else { fail("Cannot write \(url.path)") }
+    CGImageDestinationSetProperties(gif, [kCGImagePropertyGIFDictionary: [kCGImagePropertyGIFLoopCount: 0]] as CFDictionary); r.resize(W, H, scale: 1); r.cut()
+    for _ in 0..<240 { for a in r.people { a.update(1 / 60, player: away) } }
+    var middle = q.pos, high = r.ground(q.pos)
+    for k in -10..<frames {
+        for j in 0..<2 {      // 50 steps a second, and every second one is kept
+            for a in r.people { a.update(1 / 50, player: away) }; life.update(1 / 50, player: away)
+            middle += Person.front(q.yaw) * q.speed / 50; middle += (q.pos - middle) * 0.05; high += (r.ground(q.pos) - high) * 0.04
+            let F = Person.front(q.yaw + 0.85 - 0.25 * Float(k) / Float(frames)), eye = V3(middle.x + F.x * 4.6, high + 1.45, middle.y + F.y * 4.6), d = normalize(V3(middle.x, high + 0.96, middle.y) - eye)
+            r.draw(Camera(eye: eye, yaw: atan2f(d.x, -d.z), pitch: asinf(d.y), fov: 29), time: 20 + (Float(k) * 2 + Float(j)) / 50, into: t)
+        }
+        if k < 0 { continue }
+        r.save(t, still); guard let s = CGImageSourceCreateWithURL(still as CFURL, nil), let i = CGImageSourceCreateImageAtIndex(s, 0, [kCGImageSourceShouldCacheImmediately: true] as CFDictionary) else { fail("Cannot read a frame") }
+        CGImageDestinationAddImage(gif, i, [kCGImagePropertyGIFDictionary: [kCGImagePropertyGIFUnclampedDelayTime: 0.04, kCGImagePropertyGIFDelayTime: 0.04]] as CFDictionary)
+    }
+    if !CGImageDestinationFinalize(gif) { fail("Cannot write \(url.path)") }; try? FileManager.default.removeItem(at: still); print("  \(url.path)")
 }
 
 /// Lets the people walk for three minutes, and makes sure that planted feet stay still and on the sand, that legs

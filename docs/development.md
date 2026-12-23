@@ -88,6 +88,7 @@ Run each command from the `concepts` folder, after
 - `walk animals` takes a close picture of each animal.
 - `walk people` takes pictures of the man on the beach, and of the steps of the man who
   walks. Names limit it, such as `walk people face step0`.
+- `walk gif` saves a moving picture of the man who walks.
 - `walk twigs` saves the leaf pictures and measures them.
 - `walk sound` tests the sound without playing it.
 - `walk movie` records a walk with sound.

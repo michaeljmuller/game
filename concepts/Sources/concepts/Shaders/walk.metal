@@ -710,6 +710,8 @@ fragment Pixel personFragment(PersonOut in [[stage_in]], constant Frame &F [[buf
         c *= 1 - 0.13 * pore * smoothstep(0.10, 0.55, vnoise(l * 1100));
         blood = 1; s.gloss = 0.42 * (0.75 + 0.6 * patchy); s.rough = 0.52 + 0.12 * red;
         if (l.y > 1.50) {
+            // The face is open to the bright sand, so the shade beside the nose stays light. Under the chin it stays dark.
+            hollow = mix(hollow, 1.0, 0.62 * smoothstep(-0.105, -0.080, h.y) * smoothstep(0.035, 0.060, h.x));
             c = mix(c, float3(0.58, 0.235, 0.165), 0.20 * near(m, float3(0.062, -0.030, 0.040), float3(0.030, 0.024, 0.026)) + 0.45 * near(m, float3(0.105, -0.034, 0), float3(0.016, 0.018, 0.018)) + 0.45 * near(m, float3(-0.012, -0.012, 0.078), float3(0.030, 0.040, 0.014)));
             float along = saturate(1 - m.z / 0.0235), top = -0.0672 + 0.0078 * smoothstep(0.0, 0.62, along) - 0.0014 * smoothstep(0.0035, 0.0, m.z), low = -0.0672 - 0.0092 * sqrt(along), lip = smoothstep(0.0007, -0.0007, m.y - top) * smoothstep(-0.0009, 0.0007, m.y - low) * step(0.066, m.x) * smoothstep(0.0, 0.05, along);
             c = mix(c, float3(0.50, 0.195, 0.160), lip * 0.72); s.rough = mix(s.rough, 0.30, lip);
@@ -720,7 +722,7 @@ fragment Pixel personFragment(PersonOut in [[stage_in]], constant Frame &F [[buf
             // Lashes and the shade in the corners of the eyes
             float2 e = float2((m.z - 0.0312) / 0.0146, m.y + 0.0006); e.y -= 0.0010 * e.x; float edge = e.y - 0.0046 * max(0.0, 1 - e.x * e.x);
             float around = smoothstep(1.25, 0.95, abs(e.x)) * step(0.052, m.x);
-            c = mix(c, float3(0.030, 0.018, 0.014), around * smoothstep(0.0016, 0.0003, abs(edge)) * 0.85); c *= 1 - 0.22 * near(m, float3(0.068, 0.000, 0.031), float3(0.02, 0.015, 0.022));
+            c = mix(c, float3(0.030, 0.018, 0.014), around * smoothstep(0.0016, 0.0003, abs(edge)) * 0.85); c *= 1 - 0.12 * near(m, float3(0.068, 0.000, 0.031), float3(0.02, 0.015, 0.022));
             c = mix(c, c * float3(0.86, 0.84, 0.86), 0.95 * smoothstep(-0.045, -0.075, m.y) * step(0.0, m.x) * smoothstep(-0.13, -0.10, m.y) * (0.8 + 0.4 * vnoise(l * 900) * fine));       // where a beard would grow
             hollow *= 1 - 0.5 * near(m, float3(0.0975, -0.0455, 0.0063), float3(0.007, 0.005, 0.0045));
             hollow *= 1 - 0.40 * near(m, float3(0.030, -0.125, 0.0), float3(0.070, 0.028, 0.060));

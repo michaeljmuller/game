@@ -108,9 +108,9 @@ final class Person {
         // Arms swing against the legs
         for (i, s) in [Float(1), -1].enumerated() {
             let m = V3(1, 1, s), swing = -cosf(w + (i == 0 ? 0 : .pi)) * go, set3: [Bone] = i == 0 ? [.armR, .foreR, .handR] : [.armL, .foreL, .handL]
-            let up = chestR * Self.about(Z, 0.36 * swing + 0.04 * go + (0.07 + 0.012 * breath) * still) * Self.about(X, s * (0.030 * still - 0.02 * go)) * Self.about(Y, s * 0.16)
+            let up = chestR * Self.about(Z, 0.36 * swing + 0.04 * go + (0.07 + 0.012 * breath) * still) * Self.about(X, s * (0.030 * still - 0.02 * go)) * Self.about(Y, s * (0.02 + 0.14 * still))
             set(set3[0], up, on(.chest, S.shoulder * m) + V3(0, 0.002 * breath, 0))
-            let fore = up * Self.about(Y, s * 0.20) * Self.about(Z, 0.17 + 0.09 * go + 0.17 * max(0, swing + 0.3) * go); set(set3[1], fore, on(set3[0], S.elbow * m))
+            let fore = up * Self.about(Y, s * (0.02 + 0.18 * still)) * Self.about(Z, 0.17 + 0.09 * go + 0.17 * max(0, swing + 0.3) * go); set(set3[1], fore, on(set3[0], S.elbow * m))
             set(set3[2], fore * Self.about(Y, s * 0.15) * Self.about(Z, 0.05 + 0.06 * swing), on(set3[1], S.wrist * m))
         }
         // Legs reach from the hips to wherever the feet are
