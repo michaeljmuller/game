@@ -169,6 +169,7 @@ func peoplePortraits(_ r: WalkRenderer) {
     for _ in 0..<240 { for a in r.people { a.update(1 / 60, player: away) } }
     shot("front", 900, 1500, of: p, angle: 0.25, far: 4, from: 1.5, at: 0.95, fov: 31); shot("back", 900, 1500, of: p, angle: 2.75, far: 4, from: 1.5, at: 0.95, fov: 31); shot("side", 900, 1500, of: p, angle: 1.45, far: 4, from: 1.3, at: 0.95, fov: 31)
     shot("face", 1200, 1200, of: p, angle: 0.30, far: 1.1, from: 1.66, at: 1.68, fov: 21); shot("profile", 1200, 1200, of: p, angle: 1.3, far: 1.1, from: 1.66, at: 1.68, fov: 21)
+    shot("nose", 900, 900, of: p, angle: 0.55, far: 1.1, from: 1.62, at: 1.67, fov: 13); shot("nose-low", 900, 900, of: p, angle: -0.15, far: 1.1, from: 1.50, at: 1.66, fov: 13); shot("collar", 900, 900, of: p, angle: 0.3, far: 1.6, from: 1.62, at: 1.47, fov: 13)
     shot("chin", 1000, 1000, of: p, angle: 0.0, far: 1.8, from: 1.5, at: 1.60, fov: 14); shot("chin-side", 1000, 1000, of: p, angle: 0.8, far: 1.8, from: 1.5, at: 1.60, fov: 14)
     shot("hand", 900, 900, of: p, angle: -0.9, far: 1.1, from: 1.15, at: 0.86, side: 0.25, fov: 24); shot("feet", 1200, 800, of: p, angle: 0.5, far: 1.3, from: 0.9, at: 0.06, fov: 24)
     shot("sleeve", 900, 900, of: p, angle: 0.9, far: 1.6, from: 1.5, at: 1.33, side: 0.12, fov: 22); shot("sleeve-back", 900, 900, of: p, angle: 2.4, far: 1.6, from: 1.5, at: 1.33, side: 0.12, fov: 22)

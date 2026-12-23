@@ -724,7 +724,7 @@ fragment Pixel personFragment(PersonOut in [[stage_in]], constant Frame &F [[buf
             float around = smoothstep(1.25, 0.95, abs(e.x)) * step(0.052, m.x);
             c = mix(c, float3(0.030, 0.018, 0.014), around * smoothstep(0.0016, 0.0003, abs(edge)) * 0.85); c *= 1 - 0.12 * near(m, float3(0.068, 0.000, 0.031), float3(0.02, 0.015, 0.022));
             c = mix(c, c * float3(0.86, 0.84, 0.86), 0.95 * smoothstep(-0.045, -0.075, m.y) * step(0.0, m.x) * smoothstep(-0.13, -0.10, m.y) * (0.8 + 0.4 * vnoise(l * 900) * fine));       // where a beard would grow
-            hollow *= 1 - 0.5 * near(m, float3(0.0975, -0.0455, 0.0063), float3(0.007, 0.005, 0.0045));
+            { float hole = near(m, float3(0.0920, -0.0452, 0.0068), float3(0.0075, 0.0040, 0.0040)); hollow *= 1 - 0.75 * hole; c *= 1 - 0.65 * hole; }
             // Under the jaw: an even, soft shade. A dark spot there looks like a lump.
             float under = smoothstep(-0.100, -0.125, h.y) * smoothstep(-0.184, -0.150, h.y); hollow = mix(hollow, 0.62 + 0.30 * smoothstep(-0.125, -0.185, h.y), 0.75 * under);
         } else if (l.y < 0.20) {

@@ -122,12 +122,12 @@ enum PersonShape {
         d = melt(d, limb(q, V3(0.080, 0.021, 0.010), V3(0.064, 0.022, 0.043), 0.0072, 0.0068), 0.018)      // brow
         d = carve(d, ball(q, V3(0.092, 0.000, 0.031), V3(0.0190, 0.0125, 0.0185)), 0.013)          // eye socket
         d = melt(d, ball(p, V3(0.064, -0.066, 0), V3(0.0255, 0.026, 0.031)), 0.024)                // around the mouth
-        // Nose
-        var n = limb(p, V3(0.0800, 0.012, 0), V3(0.1040, -0.030, 0), 0.0066, 0.0082)
-        n = melt(n, ball(p, V3(0.1045, -0.0335, 0), V3(0.0105, 0.0092, 0.0100)), 0.008)
-        n = melt(n, ball(q, V3(0.0930, -0.0375, 0.0115), V3(0.0100, 0.0075, 0.0066)), 0.006)
-        d = melt(d, n, 0.013)
-        d = carve(d, ball(q, V3(0.0975, -0.0445, 0.0063), V3(0.0062, 0.0045, 0.0030)), 0.003)
+        // Nose: one wedge that gets wider downward, with sides that slope into the cheeks. The nostrils' wings grow out of it.
+        var n = limb(p, V3(0.0790, 0.012, 0), V3(0.0995, -0.029, 0), 0.0066, 0.0080)
+        n = melt(n, limb(q, V3(0.0700, 0.004, 0.0050), V3(0.0830, -0.0320, 0.0095), 0.0060, 0.0085), 0.012)
+        n = melt(n, ball(p, V3(0.1000, -0.0330, 0), V3(0.0100, 0.0088, 0.0098)), 0.010)
+        n = melt(n, ball(q, V3(0.0890, -0.0378, 0.0122), V3(0.0102, 0.0072, 0.0060)), 0.007)
+        d = melt(d, n, mix(0.005, 0.015, smooth(-0.044, -0.032, p.y)))                             // soft at the cheeks, clear at the lip. The shader paints the nostrils.
         // Lips, with the line of the mouth between them
         let c = V3(p.x + 13 * z * z, p.y, z)                                                       // follows the curve of the teeth
         d = melt(d, melt(ball(c, V3(0.0846, -0.0634, 0.0040), V3(0.0054, 0.0036, 0.0200)), ball(c, V3(0.0846, -0.0714, 0), V3(0.0060, 0.0044, 0.0185)), 0.0015), 0.009)
@@ -191,6 +191,7 @@ enum PersonShape {
         d += sewn * (0.0016 * expf(-off * off / 0.000016) - 0.0014 * smooth(0, 0.008, off) * smooth(0.060, 0.020, off))
         d = both(d, -max(sleeve + 0.0075, end - 0.045 - t, 0.004 - body)); d = both(d, -max(body + 0.0075, p.y - hem - 0.045))
         d = both(d, -max(length(V2(p.x + 0.014, p.z)) - 0.0625, 1.470 - p.y))
+        d = both(d, p.y - 1.487)                  // the collar covers this edge
         // The top button is undone. The edges of the cloth lift a little and fall open.
         let gap = Self.gap(p.y), edge = q.z - gap
         if p.x > 0.02 && p.y > opens { d -= 0.0035 * smooth(0.030, 0, edge) * smooth(0, 0.05, p.y - opens) * smooth(1.46, 1.43, p.y) }
@@ -201,14 +202,14 @@ enum PersonShape {
     static func collar(_ P: V3) -> Float {
         // A low band around the neck. The collar folds over it, lies on the shoulders and chest, and falls open in front.
         let x = P.x + 0.014, z = abs(P.z), R = (x * x + z * z).squareRoot(), a = atan2f(z, x)       // 0 in front, pi behind
-        let top = 1.494 + 0.042 * smooth(0.5, 2.5, a), drop = 0.044 + 0.022 * smooth(1.15, 0.55, a)
+        let top = 1.500 + 0.036 * smooth(0.5, 2.5, a), drop = 0.044 + 0.022 * smooth(1.15, 0.55, a)
         func out(_ y: Float) -> Float {
             let c = trunk.at(y), r: Float = 2.3, under = powf(powf(abs(cosf(a)) / c.d, r) + powf(sinf(a) / c.w, r), -1 / r) + 0.0065       // on the shirt
-            let free = 0.0655 + 0.040 * powf(max(0, (top - y) / drop), 0.75); return mix(max(free, under), free, smooth(1.488, 1.506, y))
+            let free = 0.0655 + 0.040 * powf(max(0, (top - y) / drop), 0.75); return mix(both(free, under, 0.010), free, smooth(1.482, 1.506, y))
         }
         let slope = out(P.y), steep = (out(P.y - 0.002) - out(P.y + 0.002)) / 0.004
         var d = both(abs(R - slope) / (1 + steep * steep).squareRoot() - 0.0028, both(P.y - top, top - drop - P.y)); d = both(d, 0.030 + 0.62 * max(0, top - P.y) - z - (x < 0 ? 1 : 0))
-        return melt(d, max(abs(R - 0.0625) - 0.0025, max(P.y - top + 0.002, 1.47 - P.y, 0.036 - z - (x < 0 ? 1 : 0))), 0.004)
+        return melt(d, max(abs(R - 0.0625) - 0.0025, max(P.y - top + 0.002, 1.47 - P.y, 0.040 - z - (x < 0 ? 1 : 0))), 0.004)
     }
     static let seat = Stack(k: [(0.700, -0.004, 0.104, 0.176), (0.800, -0.004, 0.112, 0.176), (0.88, -0.006, 0.118, 0.168), (0.96, -0.004, 0.108, 0.154), (1.045, 0, 0.096, 0.146)])
     static func shorts(_ p: V3) -> Float {
