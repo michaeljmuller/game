@@ -13,6 +13,14 @@ in this order:
    shows the place before it digs. Until then the shovel is dim in the tool bar.
 3. Wood and a piece of the plane make the axe. Until then the player has it from the start.
 
+Food, requested by Mike and not placed in the order yet:
+
+- A palm that is cut down also gives coconuts.
+- Coconuts sometimes lie on the ground under the palms.
+- Other food grows on the island, and the player can harvest it. design.md says that each
+  region has its own food, and that simple food grows near every place.
+- Food needs hunger to be useful. Hunger is described in design.md and is not built yet.
+
 Smaller things:
 
 - Birds must take off when a tree falls.
