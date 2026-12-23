@@ -13,7 +13,7 @@ struct Uniforms {
     float4 zenith, horizon, groundTint;  // groundTint biases aurora light on the ground
     uint width, height, sampleBase, sampleCount;
     float exposure, peak, bloom, aurora;
-    float contrast, day, pad0, pad1;
+    float contrast, day, burn, valley;
 };
 struct Vtx { packed_float3 p, n; float aux; };
 struct Inst { uint indexBase, vertexBase; float shade, angle; };
@@ -63,6 +63,10 @@ static float3 daySky(float3 d, constant Uniforms &U, uint seed) {
     float c = saturate(dot(d, sun));
     float3 sky = mix(U.horizon.rgb, U.zenith.rgb, pow(saturate(d.y), 0.40));
     sky += float3(1.0, 0.85, 0.62) * (0.16 * pow(c, 10.0) + 0.5 * pow(c, 180.0));
+    if (U.burn > 0) {                                           // smoke sky, with a copper sun
+        float n = fbm(float3(d.x, d.y * 2.2, d.z) * 3.1 + 5, 5);
+        return sky * (0.92 + 0.42 * n) + U.keyColor.rgb * (0.55 * pow(c, 60.0) + 0.9 * pow(c, 900.0));
+    }
     if (d.y < 0.018) return sky;
     float t0 = 1100 / d.y, t1 = 2100 / d.y, T = 1; float3 sum = 0;
     const int N = 72; float dt = (t1 - t0) / N, t = t0 + dt * rnd(seed);
@@ -192,13 +196,13 @@ static float3 skyColor(float3 d, texture2d<float> sky, bool sharp, constant Unif
         float3 a = sky.sample(skyS, uvFromDir(d), level(sharp ? 0.0 : 5.0)).rgb;
         if (!sharp) return a * tint;
         // Moons and station by day: pale shapes, slightly brighter than the blue behind them.
-        float clear = smoothstep(0.62, 0.34, a.r);
+        float clear = smoothstep(0.62, 0.34, a.r) * (1 - U.burn);
         float4 m = moon(d, normalize(float3(0.30, 0.375, -1)), 0.0185, U.keyDir.xyz, float3(0.30, 0.29, 0.27));
         a += m.rgb * m.a * 0.30 * clear;
         m = moon(d, normalize(float3(0.425, 0.315, -1)), 0.0080, U.keyDir.xyz, float3(0.28, 0.29, 0.30));
         a += m.rgb * m.a * 0.30 * clear;
         m = station(d, normalize(float3(-0.17, 0.40, -1)), 0.030);
-        a += min(m.rgb, 1.2) * m.a * 0.17 * clear;
+        a += min(m.rgb, 1.2) * m.a * 0.17 * clear * (1 - U.valley);
         float s = dot(d, U.keyDir.xyz);
         return a + U.keyColor.rgb * 26 * smoothstep(0.99955, 0.99985, s);
     }
@@ -281,6 +285,40 @@ static void islandLook(float3 p, float3 n, float biome, thread Surf &s, float di
     if (rnd(seed) < green) { s.albedo = mix(float3(0.045, 0.115, 0.022), float3(0.16, 0.23, 0.05), saturate(0.5 + wob)) * (0.85 + 0.5 * vnoise(p * 1.3)); s.n = bump(p, n, 0.5, 0.4, 3); }
     else { rockLook(p, s, dist, 1.0); s.albedo *= float3(1.75, 1.6, 1.4); }
 }
+// Must match the functions in ValleyScene.swift.
+static float valleyCenter(float t) { return 10 * sin(t / 70) + 14 * sin(t / 190 + 1); }
+static float valleyFloor(float t) { return 60 - 0.018 * min(t, 1900.0); }
+static void valleyLook(float3 p, float3 n, float biome, thread Surf &s, float dist, float burn, thread uint &seed) {
+    float t = -p.z, up = p.y - valleyFloor(t), wob = fbm(p * 0.03, 4);
+    if (biome + 0.35 * wob > 0.5) { islandLook(p, n, 1.0, s, dist, seed); return; }
+    float trail = abs(p.x - valleyCenter(t) - 7 - 3.5 * sin(t / 31 + 0.5)) + 0.7 * fbm(p * 1.1, 4);
+    bool scorched = burn > 0 && up + 30 * vnoise(float3(p.x / 60, 9, p.z / 60)) < 178 + 14 * wob && t < 1300;
+    float soil = fbm(p * 1.9, 5);
+    if (up < -0.30) {                                           // stream bed
+        float peb = h01(int3(floor(p * 9 + 0.4 * vnoise(p * 7))));
+        s.albedo = mix(float3(0.17, 0.145, 0.11), float3(0.42, 0.38, 0.31), peb) * (0.85 + 0.5 * soil); s.n = bump(p, n, 7, 0.5, 3);
+        if (burn > 0) s.albedo = mix(s.albedo, float3(0.30, 0.25, 0.20), 0.6) * 0.8;
+        return;
+    }
+    if (rnd(seed) > smoothstep(0.58, 0.72, n.y + 0.22 * wob)) { // cliffs
+        rockLook(p, s, dist, 1.0); s.albedo *= float3(1.75, 1.62, 1.42);
+        float moss = scorched ? 0 : smoothstep(0.0, 0.4, fbm(p * 0.35, 5) + 0.5 * n.y - 0.05);
+        s.albedo = mix(s.albedo, float3(0.075, 0.150, 0.025), moss * 0.85);
+        if (scorched) s.albedo *= mix(0.30, 0.85, smoothstep(-0.2, 0.4, fbm(p * float3(0.2, 0.05, 0.2), 4)));
+        return;
+    }
+    if (trail < 0.95 && t < 700) { s.albedo = mix(float3(0.20, 0.13, 0.075), float3(0.46, 0.34, 0.21), saturate(0.5 + soil)) * (scorched ? 0.62 : 1.0); s.n = bump(p, n, 5, 0.3, 3); return; }
+    if (scorched) {
+        float ash = smoothstep(-0.10, 0.35, fbm(p * 0.8 + 3, 5));
+        s.albedo = mix(float3(0.022, 0.019, 0.017), float3(0.27, 0.255, 0.24), ash) * (0.85 + 0.6 * soil); s.n = bump(p, n, 4, 0.45, 4);
+        float ember = smoothstep(0.16, 0.42, fbm(p * 11.0, 4)) * smoothstep(0.16, 0.50, fbm(p * 0.55 + 9, 4)) * (1 - ash);
+        s.emit = float3(1.0, 0.24, 0.025) * 5 * ember;
+        return;
+    }
+    s.albedo = mix(float3(0.050, 0.095, 0.018), float3(0.145, 0.205, 0.042), saturate(0.5 + wob)) * (0.75 + 0.7 * soil);
+    s.albedo = mix(s.albedo, float3(0.12, 0.085, 0.045), 0.6 * smoothstep(0.1, 0.4, fbm(p * 0.9 + 4, 4)));
+    s.n = bump(p, n, 3, 0.35, 3);
+}
 static float caustic(float2 p) {
     float2 w = p + 0.35 * float2(vnoise(float3(p * 1.1, 3)), vnoise(float3(p * 1.1, 8)));
     float a = 1 - abs(vnoise(float3(w * 1.5, 1))), b = 1 - abs(vnoise(float3(w * 2.3 + 7, 2)));
@@ -310,9 +348,30 @@ kernel void trace(texture2d<float, access::read_write> acc [[texture(0)]],
         float2 ndc = ((float2(g) + jit) / float2(U.width, U.height) * 2 - 1) * float2(U.right.w, -1) * U.fwd.w;
         ray r; r.origin = U.eye.xyz; r.direction = normalize(U.fwd.xyz + U.right.xyz * ndc.x + U.up.xyz * ndc.y);
         r.min_distance = 0.01; r.max_distance = 30000;
-        float3 thr = 1, col = 0; bool sharp = true; float travelled = 0; bool under = false;
+        float3 thr = 1, col = 0; bool sharp = true; float travelled = 0; bool under = false; int passes = 0;
         for (int bounce = 0; bounce < 5; bounce++) {
             auto h = isect.intersect(r, as, 3);
+            if (U.valley > 0 && sharp && !under) {
+                float far = h.type == intersection_type::none ? 6000 : h.distance;
+                float toSun = saturate(dot(r.direction, U.keyDir.xyz));
+                // Sunbeams: one shadow test at a random point along the view, averaged over many samples.
+                float L = min(far, 260.0), bt = rnd(seed) * L;
+                ray br(r.origin + r.direction * bt, U.keyDir.xyz, 0.01, 12000);
+                if (shadow.intersect(br, as, 1).type == intersection_type::none)
+                    col += thr * U.keyColor.rgb * L * (U.burn > 0 ? 0.00045 : 0.00042) * (0.35 + 2.2 * pow(toSun, 5.0));
+                if (U.burn > 0) {
+                    float reach = min(far, 2600.0), T = 1; float3 glow = 0;
+                    for (int i = 0; i < 6; i++) {
+                        float a0 = i / 6.0, a1 = (i + 1) / 6.0, s0 = reach * a0 * a0, s1 = reach * a1 * a1;
+                        float3 q = r.origin + r.direction * mix(s0, s1, rnd(seed));
+                        float w = 0.6 + 1.5 * vnoise(q * float3(0.006, 0.010, 0.006)) + 0.8 * vnoise(q * float3(0.019, 0.03, 0.019) + 4);
+                        float k = max(0.05, w) * 0.00105 * exp(-max(0.0, q.y - 60) / 260);
+                        float a = 1 - exp(-k * (s1 - s0));
+                        glow += T * a * (mix(float3(0.34, 0.165, 0.085), U.horizon.rgb, 0.40) + U.keyColor.rgb * 0.55 * pow(toSun, 8.0)); T *= 1 - a;
+                    }
+                    col += thr * glow; thr *= T;
+                }
+            }
             if (h.type == intersection_type::none) { col += thr * skyColor(r.direction, sky, sharp, U); break; }
             float3 p = r.origin + r.direction * h.distance;
             if (under) {
@@ -340,6 +399,19 @@ kernel void trace(texture2d<float, access::read_write> acc [[texture(0)]],
                 col += thr * hz * dens * (U.day > 0 ? 0.80 : 0.6); thr *= 1 - dens;
             }
 
+            if (mat == 18) {                                    // falling water: thin streaks over gaps
+                float st = fbm(float3(lp.x * 2.6 + lp.z * 1.4, lp.y * 0.16, shade * 9), 5) + 0.35 * vnoise(float3(lp.x * 9, lp.y * 0.7, lp.z * 9));
+                if (rnd(seed) > smoothstep(-0.28, 0.30, st) * 0.92) { r.origin = p; r.min_distance = 0.003; if (++passes < 40) bounce--; continue; }
+            }
+            if (mat == 19) {                                    // fire adds light and lets the view through
+                float v = lp.y * 0.5;
+                float2 sway = float2(vnoise(float3(lp.y * 1.6, in.shade * 40, 1)), vnoise(float3(lp.y * 1.6, in.shade * 40, 7))) * 0.28 * v;
+                float rr = length(lp.xz + sway) / (0.52 * (1.04 - pow(v, 0.8)));
+                float f = saturate(1.05 - rr * 0.95 - v * 0.45 + 1.1 * fbm(float3(lp.x * 5.1 + lp.z * 2.3, lp.y * 2.1 + in.shade * 40, lp.z * 5.1 - lp.x * 2.3), 5));
+                f = f * f * smoothstep(1.0, 0.75, v);
+                col += thr * mix(float3(1.0, 0.16, 0.012), float3(1.0, 0.56, 0.14), saturate(f * 1.1)) * f * (sharp ? 1.5 : 6.0);
+                r.origin = p; r.min_distance = 0.003; if (++passes < 40) bounce--; continue;
+            }
             if (mat == 1) {                                     // lake
                 float fade = 1 / (1 + h.distance * 0.012);
                 float2 w = p.xz;
@@ -389,6 +461,7 @@ kernel void trace(texture2d<float, access::read_write> acc [[texture(0)]],
             Surf s; s.albedo = 0.5; s.n = n; s.emit = 0; s.translucent = 0; s.mat = mat; s.snowy = false; s.gloss = 0; s.rough = 0.1;
             switch (mat) {
             case 0: {
+                if (U.valley > 0) { valleyLook(p, n, shade, s, travelled, U.burn, seed); if (sharp) col += thr * s.emit; break; }
                 if (U.day > 0) {
                     islandLook(p, n, shade, s, travelled, seed);
                     if (p.y < 0) { s.albedo = float3(0.80, 0.72, 0.56) * (0.9 + 0.3 * fbm(p * 0.8, 3)); s.gloss = 0;
@@ -409,7 +482,7 @@ kernel void trace(texture2d<float, access::read_write> acc [[texture(0)]],
                 float up = n.y + 0.28 * fbm(p * 2.3, 4);
                 if (U.day > 0) {
                     rockLook(p + in.shade * 50, s, travelled, 4.0); s.albedo = s.albedo * float3(1.9, 1.75, 1.5);
-                    float moss = p.y > 1.5 ? smoothstep(-0.05, 0.35, fbm(p * 1.6, 4) + 0.35 * n.y) : 0;
+                    float moss = p.y > 1.5 && U.burn == 0 ? smoothstep(-0.05, 0.35, fbm(p * 1.6, 4) + 0.35 * n.y) : 0;
                     s.albedo = mix(s.albedo, float3(0.10, 0.17, 0.03) * (0.8 + 0.6 * vnoise(p * 30)), moss * 0.85);
                     if (p.y < 0.2) s.albedo *= 0.45;
                 }
@@ -429,6 +502,9 @@ kernel void trace(texture2d<float, access::read_write> acc [[texture(0)]],
             case 13: { float worn = smoothstep(0.18, 0.34, fbm(lp * 4.0, 5)); s.albedo = mix(float3(0.84, 0.150, 0.045), float3(0.62, 0.55, 0.48), worn * 0.7); s.gloss = 1.0; s.rough = 0.06; break; }
             case 14: s.albedo = float3(0.015, 0.03, 0.035); s.gloss = 2.2; s.rough = 0.01; break;
             case 15: s.albedo = mix(float3(0.88, 0.05, 0.16), float3(0.98, 0.42, 0.10), shade); s.translucent = 0.6; break;
+            case 18: s.albedo = float3(0.88, 0.93, 0.95); s.translucent = 0.6; break;
+            case 20: { float cr = fbm(lp * float3(7, 2.5, 7), 4); s.albedo = mix(float3(0.012, 0.011, 0.011), float3(0.10, 0.092, 0.085), smoothstep(0.05, 0.45, cr)); s.n = bump(lp, n, 6, 0.4, 3); s.n = dot(s.n, n) > 0 ? s.n : n;
+                float em = smoothstep(0.20, 0.45, fbm(lp * 9.0, 4)) * smoothstep(0.1, 0.45, fbm(p * 0.5, 3)) * smoothstep(3.5, 0.3, lp.y); if (sharp) col += thr * float3(1.0, 0.22, 0.02) * 6 * em; break; }
             case 16: s.albedo = float3(0.90, 0.93, 0.94); break;
             case 17: { float ring = 0.5 + 0.5 * vnoise(float3(0, lp.y * 9, 1)); s.albedo = float3(0.30, 0.245, 0.19) * (0.55 + 0.7 * ring) * (1 + 0.5 * fbm(lp * float3(14, 3, 14), 3)); s.n = bump(lp, n, 7, 0.25, 3); s.n = dot(s.n, n) > 0 ? s.n : n; break; }
             case 8: s.gloss = 0.8; s.albedo = float3(0.06, 0.055, 0.05); break;
@@ -471,7 +547,7 @@ kernel void trace(texture2d<float, access::read_write> acc [[texture(0)]],
                 if (lit > 0) {
                     ray sr(org + (nl < 0 ? -n * 0.004 : 0), L, 0.001, 12000);
                     if (shadow.intersect(sr, as, 1).type == intersection_type::none)
-                        col += thr * U.keyColor.rgb * lit * (nl < 0 ? float3(1.35, 1.25, 0.6) : float3(1)) * (U.day > 0 && p.y < 0 ? caustic(p.xz) : 1.0);
+                        col += thr * U.keyColor.rgb * lit * (nl < 0 ? float3(1.35, 1.25, 0.6) : float3(1)) * (U.day > 0 && (p.y < 0 || under) ? caustic(p.xz) : 1.0);
                 }
             }
             // Lamp in the window, sampled as a small area light.

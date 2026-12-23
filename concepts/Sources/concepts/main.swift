@@ -8,8 +8,8 @@ func option(_ name: String, _ fallback: Int) -> Int {
     args.removeSubrange(k...(k + 1)); return v
 }
 let width = option("width", 5120), height = option("height", 2160), spp = option("samples", 128), only = option("variation", 0)
-guard args == ["aurora"] || args == ["beach"] else {
-    fail("Usage: concepts aurora|beach [--width 5120] [--height 2160] [--samples 128] [--variation 1-3]")
+guard args == ["aurora"] || args == ["beach"] || args == ["valley"] else {
+    fail("Usage: concepts aurora|beach|valley [--width 5120] [--height 2160] [--samples 128] [--variation 1-3]")
 }
 
 let out = URL(fileURLWithPath: "out")
@@ -20,6 +20,7 @@ func mark(_ s: String) { print(String(format: "[%5.1fs] ", Date().timeIntervalSi
 
 switch args.first {
 case "aurora": auroraScene()
+case "valley": valleyScene()
 default: beachScene()
 }
 mark("done")

@@ -10,10 +10,10 @@ final class Terrain {
     var cell: Float { size / Float(n - 1) }
     static let hutAt = V2(33, -58)
 
-    enum Kind { case peak, beach }
+    enum Kind { case peak, beach, valley }
     let kind: Kind
     /// 1 where the ground is mesa rock.
-    func biome(_ p: V2) -> Float { kind == .beach ? Beach.mesa(p).mask : 0.5 }
+    func biome(_ p: V2) -> Float { kind == .beach ? Beach.mesa(p).mask : kind == .valley ? Valley.biome(p) : 0.5 }
 
     init(cache: URL, kind: Kind = .peak) {
         self.kind = kind
@@ -27,14 +27,14 @@ final class Terrain {
         h.withUnsafeMutableBufferPointer { b in
             nonisolated(unsafe) let p = b.baseAddress!
             DispatchQueue.concurrentPerform(iterations: N) { z in
-                for x in 0..<N { p[z * N + x] = kind == .peak ? Terrain.base(o + V2(Float(x), Float(z)) * c) : Beach.base(o + V2(Float(x), Float(z)) * c) }
+                for x in 0..<N { p[z * N + x] = kind == .peak ? Terrain.base(o + V2(Float(x), Float(z)) * c) : kind == .beach ? Beach.base(o + V2(Float(x), Float(z)) * c) : Valley.base(o + V2(Float(x), Float(z)) * c) }
             }
         }
         erode(droplets: 2_600_000)
         h.withUnsafeMutableBufferPointer { b in
             nonisolated(unsafe) let p = b.baseAddress!
             DispatchQueue.concurrentPerform(iterations: N) { z in
-                for x in 0..<N { p[z * N + x] = kind == .peak ? Terrain.shore(o + V2(Float(x), Float(z)) * c, p[z * N + x]) : Beach.shore(o + V2(Float(x), Float(z)) * c, p[z * N + x]) }
+                for x in 0..<N { p[z * N + x] = kind == .peak ? Terrain.shore(o + V2(Float(x), Float(z)) * c, p[z * N + x]) : kind == .beach ? Beach.shore(o + V2(Float(x), Float(z)) * c, p[z * N + x]) : Valley.shore(o + V2(Float(x), Float(z)) * c, p[z * N + x]) }
             }
         }
         h.withUnsafeBytes { try? Data($0).write(to: cache) }
@@ -139,6 +139,7 @@ final class Terrain {
     /// Height with small wind-shaped drifts, for ground close to the camera.
     func detailed(_ p: V2) -> Float {
         if kind == .beach { return Beach.detailed(p, height(p)) }
+        if kind == .valley { return Valley.detailed(p, height(p)) }
         let b = height(p)
         let land = smooth(0.0, 0.9, b)
         let drift = fbm(V3(p.x * 0.16, 0, p.y * 0.3), 4) * 0.75
