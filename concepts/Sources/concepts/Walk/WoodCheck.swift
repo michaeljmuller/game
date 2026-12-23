@@ -56,6 +56,31 @@ func checkWoods(_ r: WalkRenderer, _ world: BeachWorld) -> Bool {
     print(String(format: "  %@ wood: %d trees to cut, 4 cut with %d blows, %d logs, saved in %d bytes, all grown back", ok ? "ok  " : "FAIL", woods.standing, blows, logs, size) + (notes.isEmpty ? "" : ": " + notes.joined(separator: ", "))); return ok
 }
 
+/// Someone who looks at the nearest hard surface of an object from close by. Nil if every side is blocked.
+private func at(_ p: Placement, _ woods: Woods, _ r: WalkRenderer, want: Hard.Stuff) -> Camera? {
+    for gap in stride(from: Float(0.6), to: 9, by: 0.4) { for k in 0..<16 {
+        let a = Float(k) * .pi / 8, e = V2(p.pos.x + cosf(a) * gap, p.pos.z + sinf(a) * gap), eye = V3(e.x, r.ground(e) + 1.7, e.y); if r.ground(e) < 0 { continue }
+        for pitch: Float in [-0.1, -0.35, -0.6, -0.85] { let c = Camera(eye: eye, yaw: atan2f(-cosf(a), sinf(a)), pitch: pitch); if let h = woods.hard(c), h.stuff == want, h.away > 0.9, woods.tree(c) == nil { return c } }
+    } }
+    return nil
+}
+/// Swings at things that cannot be cut, and at nothing.
+func checkSwings(_ r: WalkRenderer, _ world: BeachWorld) -> Bool {
+    let woods = Woods(r, world); var notes: [String] = [], done: [String] = []
+    for (group, want) in [("plane", Hard.Stuff.metal), ("rocks", .stone), ("stones", .stone), ("logs", .wood), ("driftwood", .wood)] {
+        guard let c = world.place.lazy.filter({ world.groups[group]!.contains($0.mesh) && $0.pos.y > 0.3 && $0.scale > 0.3 }).prefix(60).compactMap({ at($0, woods, r, want: want) }).first else { notes.append("cannot hit \(group)"); continue }
+        let s = woods.swing(c, .axe); if s.end != .bounce || !s.events.isEmpty { notes.append("\(group) does not bounce") } else { done.append(group) }
+    }
+    let beach = Camera(eye: V3(0, r.ground(V2(0, 6)) + 1.7, 6), yaw: 3.1, pitch: 0), down = Camera(eye: beach.eye, yaw: 3.1, pitch: -1.3)
+    if woods.swing(beach, .axe).end != .miss { notes.append("the air is hard") }; if woods.hard(down)?.stuff != .sand { notes.append("the ground is not hard") }
+    let t = find(woods, world, "palms", near: V2(10, -13)), c = facing(t, r, from: 0.8); if woods.swing(c, .axe).end != .bite { notes.append("a tree is not cut") }
+    while woods.world.fall(t.spot) == nil { _ = woods.act(.strike(t.spot, .axe, from: V2(c.eye.x, c.eye.z))) }; for _ in 0..<600 { woods.update(1 / 60, eye: c.eye) }
+    var low = c; low.pitch = -0.75; if woods.hard(low)?.stuff != .wood || woods.swing(low, .axe).end != .bounce { notes.append("the stump does not bounce") }
+    let from = Date(); for k in 0..<200 { var q = c; q.yaw = Float(k) * 0.03; _ = woods.hard(q) }; let ms = Date().timeIntervalSince(from) * 5
+    for _ in 0..<Int(World.stumpSeconds + World.growSeconds) + 10 { woods.update(1, eye: .zero) }
+    print(String(format: "  %@ swings: bounce off %@, stump and sand, miss in the air, %.2f ms each", notes.isEmpty ? "ok  " : "FAIL", done.joined(separator: ", "), ms) + (notes.isEmpty ? "" : ": " + notes.joined(separator: ", "))); return notes.isEmpty
+}
+
 /// Pictures of cutting trees: the hand and the axe, a tree that falls, and what stays behind.
 func woodPortraits(_ r: WalkRenderer, _ world: BeachWorld) {
     let woods = Woods(r, world), only = Set(args.dropFirst(2)), dt: Float = 1 / 60; var T: Float = 20, hands = Hands()
@@ -73,6 +98,12 @@ func woodPortraits(_ r: WalkRenderer, _ world: BeachWorld) {
         hands = Hands(); hands.tool = tool; for _ in 0..<60 { _ = hands.update(dt) }; shot("\(tool)-still", c, hand: true)
         hands.start(); let b = Hands.beat[tool]!; for _ in 0..<Int(b.hit * 0.6 * 60) { _ = hands.update(dt) }; shot("\(tool)-back", c, hand: true)
         while !hands.update(dt) {}; _ = woods.strike(c, tool); run(0.08, c); shot("\(tool)-hit", c, hand: true)
+    }
+    // A bounce off the plane and a miss, in small steps
+    let plane = world.place.filter { world.groups["plane"]!.contains($0.mesh) }.compactMap { at($0, woods, r, want: .metal) }.first ?? c, air = Camera(eye: V3(0, r.ground(V2(0, 6)) + 1.7, 6), yaw: 3.1, pitch: 0)
+    for (name, tool, v) in [("bounce", Tool.axe, plane), ("miss", .axe, air), ("punchmiss", .hands, air)] {
+        hands = Hands(); hands.tool = tool; for _ in 0..<60 { _ = hands.update(dt) }; hands.start(); while !hands.update(dt) {}; hands.end = woods.swing(v, tool).end; run(dt, v)
+        for k in 0..<5 { shot("\(name)\(k)", v, hand: true, 800, 560); for _ in 0..<(k < 3 ? 4 : 10) { _ = hands.update(dt); run(dt, v) } }
     }
     // From the side, far enough to see all of it
     let away = normalize(t.at - V2(c.eye.x, c.eye.z)), side = V2(-away.y, away.x), e = t.at + side * 17 + away * 5, look = t.at + away * 6 - e, wide = Camera(eye: V3(e.x, r.ground(e) + 3.2, e.y), yaw: atan2f(look.x, -look.y), pitch: 0.10, fov: 62)

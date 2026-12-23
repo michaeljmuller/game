@@ -8,14 +8,10 @@ in order of priority. The long-term order of work is in design.md.
 Trees, the tool bar, saving, the pause and the picture key work. These steps come next,
 in this order:
 
-1. When the axe or the fist strikes something that cannot be cut, such as the plane, a rock
-   or a stump, it bounces back. It needs its own sound.
-2. When there is nothing in reach, the swing goes all the way through the air, with a soft
-   rush of air. At present it stops in the air as if it hit something.
-3. The player pulls vines down by hand, and the pack counts them.
-4. The shovel digs holes and puts the sand back. It digs down only, with no tunnels, and
+1. The player pulls vines down by hand, and the pack counts them.
+2. The shovel digs holes and puts the sand back. It digs down only, with no tunnels, and
    shows the place before it digs. Until then the shovel is dim in the tool bar.
-5. Wood and a piece of the plane make the axe. Until then the player has it from the start.
+3. Wood and a piece of the plane make the axe. Until then the player has it from the start.
 
 Smaller things:
 

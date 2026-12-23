@@ -75,6 +75,7 @@ func walkMode() {
         if !checkFooting() { print("  FAIL steps") }
         if !checkPeople(r, world) { print("  FAIL people") }
         if !checkWoods(r, world) { print("  FAIL wood") }
+        if !checkSwings(r, world) { print("  FAIL swings") }
         let j = Walker(world: world, ground: r.ground), y0 = j.pos.y; j.jump = true; var top: Float = 0; for _ in 0..<120 { j.update(1 / 60); top = max(top, j.pos.y - y0) }
         print(String(format: "  %@ jump: %.2f m high, landed %@", top > 0.5 && top < 1.2 && j.onGround ? "ok  " : "FAIL", top, j.onGround ? "yes" : "no"))
     case "movie": walkMovie(r, world: world, scale: 1, to: out.appendingPathComponent("walk.mp4"))

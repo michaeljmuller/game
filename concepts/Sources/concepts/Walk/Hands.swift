@@ -10,13 +10,19 @@ struct Hands {
     private var clock: Float = 9, landed = true, sore: Float = 9
     private var last: (hand: M4, tool: M4)?
     static let beat: [Tool: (hit: Float, all: Float)] = [.hands: (0.20, 0.52), .axe: (0.40, 0.86), .shovel: (0.4, 1)]
-    var busy: Bool { clock < Self.beat[shown]!.all || sore < 1.3 || shown != tool || change < 1 }
-    mutating func start() { if !busy { clock = 0; landed = false } }
+    /// How a swing ends: it bites into wood, bounces off something hard, or meets nothing at all.
+    enum End { case bite, bounce, miss }
+    var end = End.bite
+    /// True in the one frame where the hand starts to move forward.
+    private(set) var swings = false
+    var length: Float { Self.beat[shown]!.all + (end == .miss ? 0.26 : end == .bounce ? 0.06 : 0) }
+    var busy: Bool { clock < length || sore < 1.3 || shown != tool || change < 1 }
+    mutating func start() { if !busy { clock = 0; landed = false; end = .bite } }
     mutating func hurt() { sore = 0 }
 
     /// Moves the hand. True at the moment that a blow lands.
     mutating func update(_ dt: Float) -> Bool {
-        clock += dt; sore += dt
+        let turn = Self.beat[shown]!.hit * 0.62; swings = !landed && clock < turn && clock + dt >= turn; clock += dt; sore += dt
         if shown != tool { change -= dt * 7; if change <= 0 { change = 0; shown = tool } } else { change = min(1, change + dt * 5) }
         if !landed && clock >= Self.beat[shown]!.hit { landed = true; return true }
         return false
@@ -25,6 +31,8 @@ struct Hands {
     private static let still: [Tool: Pose] = [.hands: (V3(0.235, -0.185, 0.47), V3(-0.22, 0.22, 1), V3(-0.25, 1, -0.1)), .axe: (V3(0.27, -0.33, 0.56), V3(-0.50, 0.06, 0.8), V3(-0.20, 0.80, 0.62)), .shovel: (V3(0.27, -0.33, 0.56), V3(-0.50, 0.06, 0.8), V3(-0.20, 0.80, 0.62))]
     private static let back: [Tool: Pose] = [.hands: (V3(0.27, -0.17, 0.36), V3(-0.12, 0.16, 1), V3(-0.45, 1, 0)), .axe: (V3(0.36, 0.01, 0.46), V3(0.35, 0.45, 0.75), V3(0.75, 0.62, -0.25)), .shovel: (V3(0.25, -0.235, 0.52), V3(-0.55, -0.1, 0.8), V3(-0.12, 0.93, 0.42))]
     private static let blow: [Tool: Pose] = [.hands: (V3(0.05, -0.055, 0.80), V3(-0.10, 0.02, 1), V3(-0.9, 0.5, 0)), .axe: (V3(0.13, -0.17, 0.60), V3(-1, -0.12, 0.10), V3(0.02, 0.16, 1)), .shovel: (V3(0.25, -0.235, 0.52), V3(-0.55, -0.1, 0.8), V3(-0.12, 0.93, 0.42))]
+    /// Where a swing ends that meets nothing: far past the target, low on the other side.
+    private static let past: [Tool: Pose] = [.hands: (V3(-0.09, -0.12, 0.84), V3(-0.38, -0.10, 1), V3(-1, 0.25, -0.2)), .axe: (V3(-0.27, -0.33, 0.50), V3(-0.95, -0.12, 0.30), V3(-0.10, -0.42, 0.90)), .shovel: (V3(0.25, -0.235, 0.52), V3(-0.55, -0.1, 0.8), V3(-0.12, 0.93, 0.42))]
     private static func turn(_ p: Pose) -> simd_quatf { let x = normalize(p.knuckles), z0 = cross(V3(x.x, x.y, -x.z), V3(p.thumb.x, p.thumb.y, -p.thumb.z)), z = normalize(z0), X = V3(x.x, x.y, -x.z); return simd_quatf(simd_float3x3(X, cross(z, X), z)) }
 
     /// Where the hand and the tool are in the world, for a view.
@@ -35,6 +43,15 @@ struct Hands {
         func blend(_ a: Pose, _ b: Pose, _ t: Float) { at = a.at + (b.at - a.at) * t; q = simd_slerp(Self.turn(a), Self.turn(b), t) }
         if clock < wind { let t = clock / wind; blend(A, B, t * t * (3 - 2 * t)) }
         else if clock < b.hit { let t = (clock - wind) / (b.hit - wind); blend(B, C, t * t) }
+        else if end == .miss {
+            let P = Self.past[shown]!, t = clock - b.hit, go: Float = 0.20
+            if t < go { let u = 1 - t / go; blend(C, P, 1 - u * u) } else if clock < length { let u = min(1, (t - go) / (length - b.hit - go)); blend(P, A, u * u * (3 - 2 * u)); at.y -= 0.10 * sinf(.pi * u) }
+        } else if end == .bounce {
+            // Thrown back in an instant, and the shock runs through the handle
+            let t = clock - b.hit, k: Float = shown == .axe ? 0.50 : 0.42, go: Float = 0.11
+            if t < go { let u = 1 - t / go; blend(C, B, k * (1 - u * u)) } else if clock < length { let u = (t - go) / (length - b.hit - go); blend(C, B, k); let q0 = q, p0 = at, s = u * u * (3 - 2 * u); at = p0 + (A.at - p0) * s; q = simd_slerp(q0, Self.turn(A), s) }
+            let shock = expf(-t * 13) * sinf(t * 95); q = q * simd_quatf(angle: 0.10 * shock, axis: V3(0, 0, 1)); at.x += 0.008 * shock
+        }
         else if clock < b.hit + 0.07 { blend(C, C, 0) }
         else if clock < b.all { let t = (clock - b.hit - 0.07) / (b.all - b.hit - 0.07); blend(C, A, t * t * (3 - 2 * t)) }
         // Shaking out a sore hand
@@ -56,7 +73,7 @@ struct Hands {
         typealias S = PersonShape
         func solid(_ P: V3) -> Float {
             let p = P - rest
-            var d = S.melt(S.limb(p, V3(-0.066, 0.004, 0.006), V3(-0.28, -0.012, 0.004), 0.0265, 0.037), S.limb(p, V3(-0.28, -0.012, 0.004), V3(-0.56, -0.03, 0), 0.037, 0.036), 0.02)                       // forearm
+            var d = S.melt(S.limb(p, V3(-0.066, 0.004, 0.006), V3(-0.28, -0.012, 0.004), 0.0265, 0.037), S.limb(p, V3(-0.28, -0.012, 0.004), V3(-0.96, -0.05, 0), 0.037, 0.040), 0.02)                       // forearm
             d = S.melt(d, S.ball(p, V3(-0.024, 0.002, 0.012), V3(0.052, 0.046, 0.021)), 0.030)                           // back of the hand
             d = S.melt(d, S.ball(p, V3(-0.030, 0.026, -0.008), V3(0.030, 0.020, 0.022)), 0.020)                          // ball of the thumb
             for (k, y) in [Float(0.031), 0.0105, -0.0100, -0.0290].enumerated() {
@@ -67,7 +84,7 @@ struct Hands {
             var t = S.limb(p, V3(-0.040, 0.030, -0.006), V3(-0.006, 0.047, -0.024), 0.0150, 0.0125); t = S.melt(t, S.limb(p, V3(-0.006, 0.047, -0.024), V3(0.021, 0.034, -0.040), 0.0122, 0.0098), 0.005)       // thumb, across the fingers
             return S.melt(d, t, 0.006)
         }
-        var s = PersonShape.skin(rest + V3(-0.62, -0.085, -0.065), rest + V3(0.065, 0.075, 0.065), 0.0018, .skin, solid)
+        var s = PersonShape.skin(rest + V3(-1.02, -0.10, -0.065), rest + V3(0.065, 0.075, 0.065), 0.0018, .skin, solid)
         for k in s.v.indices { s.v[k].bones = (0, 0); s.v[k].weight = 1 }
         return s
     }

@@ -101,9 +101,10 @@ import IslandRules
         if !paused {
             walker.others = r.people.map(\.pos); walker.update(dt); view = walker.camera(dt); r.record?.mark(.move); r.life?.update(dt, player: view.eye); for p in r.people { p.update(dt, player: view.eye) }
             if striking { hands.start() }
-            if hands.update(dt), woods.strike(view, hands.tool).contains(.sore) { hands.hurt(); say("Ouch! That hurts a little.") }
+            if hands.update(dt) { let s = woods.swing(view, hands.tool); hands.end = s.end; if s.events.contains(.sore) { hands.hurt(); say("Ouch! That hurts a little.") } }
+            if hands.swings { woods.swish(view) }
             woods.update(dt, eye: view.eye); r.held = seconds > 0 && script == nil ? nil : hands.place(view, dt); bar.logs = woods.world.count(.log)
-            for (n, away) in woods.noises { sound.play([.punch: .punch, .chop: .chop, .creak: .creak, .crash: .crash, .take: .take][n]!, away: away) }; woods.noises = []
+            for (n, away) in woods.noises { sound.play([.punch: .punch, .chop: .chop, .creak: .creak, .crash: .crash, .take: .take, .swish: .swish, .metal: .metal, .stone: .stone, .dull: .dull, .sand: .sand][n]!, away: away) }; woods.noises = []
             if tickNo % 6 == 0 { set(hint, woods.item(view) != nil ? "E  pick up the log" : woods.standingUntouched && woods.tree(view) != nil ? (hands.tool == .axe ? "Hold the mouse button to chop" : "Hold the mouse button to punch") : "") }
             if (woods.changed && now - saved > 2) || now - saved > 60 { saved = now; keep(); woods.changed = false }
         }

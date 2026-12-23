@@ -5,14 +5,14 @@ import IslandRules
 /// Shows what the rules decide: trees that shudder, fall, break into logs and grow back.
 /// The rules know nothing about pictures, and this class decides nothing about the game.
 final class Woods {
-    enum Noise { case punch, chop, creak, crash, take }
+    enum Noise { case punch, chop, creak, crash, take, swish, metal, stone, dull, sand }
     private struct Stem { var tree: Tree, index: Int, vines: [(Int, Int)], from: Placement, timber: Timber }
     private struct Fall { var angle: Float, speed: Float, toward: Float, limit: Float, still = false }
     private struct Shudder { var clock: Float = 0, size: Float, toward: Float }
     private struct Piece { var pos: V3, vel: V3, axis: V3, spin: Float, turn: Float, size: Float, long: Float, color: V3, life: Float, leaf: Bool }
 
     private(set) var world: World
-    private let r: WalkRenderer, ground: (V2) -> Float
+    private let r: WalkRenderer, ground: (V2) -> Float, hard: Hard
     private var stems: [Spot: Stem] = [:], cells: [SIMD2<Int32>: [Spot]] = [:]
     private var falls: [Spot: Fall] = [:], shudders: [Spot: Shudder] = [:], fading: [Spot: Float] = [:], stumps: [Spot: Int] = [:], logs: [Int: Int] = [:], pieces: [Piece] = [], dice = RNG(77)
     /// Sounds that started since the last look, and how far away they are.
@@ -25,7 +25,7 @@ final class Woods {
 
     init(_ r: WalkRenderer, _ island: BeachWorld) {
         self.r = r; ground = { [unowned r] in r.ground($0) }
-        var vines: [Spot: [(Int, Int)]] = [:], list: [Tree] = []; let creeping = island.groups["vines"]!
+        hard = Hard(island, ground: ground); var vines: [Spot: [(Int, Int)]] = [:], list: [Tree] = []; let creeping = island.groups["vines"]!
         for (k, p) in island.place.enumerated() where creeping.contains(p.mesh) && r.placedAt[k] >= 0 { vines[Spot(V2(p.pos.x, p.pos.z)), default: []].append((r.placedAt[k], p.mesh)) }
         for (k, p) in island.place.enumerated() where r.placedAt[k] >= 0 {
             guard let t = island.timber[p.mesh] else { continue }; let at = V2(p.pos.x, p.pos.z), spot = Spot(at); if stems[spot] != nil { continue }
@@ -62,6 +62,36 @@ final class Woods {
     // MARK: What you do
 
     @discardableResult func act(_ a: Act) -> [Event] { let e = world.perform(a); for x in e { show(x) }; return e }
+    /// Something in front of you that a swing hits but cannot cut.
+    func hard(_ c: Camera) -> Hard.Hit? {
+        // A swing is wider than a line, so it also looks a little to the sides and below.
+        var best: Hard.Hit?
+        for (x, y) in [(0, 0), (-0.09, 0), (0.09, 0), (0, -0.10), (0, 0.08)] as [(Float, Float)] {
+            let a = c.yaw + x, b = c.pitch + y, F = V3(sinf(a) * cosf(b), sinf(b), -cosf(a) * cosf(b)); var h = hard.first(c.eye, F)
+            // The stumps and logs that players made
+            var t: Float = 0.1; let limit = h?.away ?? Hard.reach, near = V2(c.eye.x, c.eye.z), logs = world.items.values.filter { World.distance(near, to: $0) < 3 }, k = Self.cell(near); var cut: [Stem] = []
+            for v in -1...1 { for u in -1...1 { for s in cells[k &+ SIMD2(Int32(u), Int32(v))] ?? [] where stumps[s] != nil { cut.append(stems[s]!) } } }
+            if !logs.isEmpty || !cut.isEmpty { while t < limit {
+                let p = c.eye + F * t, q = V2(p.x, p.z)
+                if cut.contains(where: { length($0.tree.at - q) < $0.tree.radius * 0.85 && p.y < $0.from.pos.y + $0.tree.cut }) || logs.contains(where: { World.distance(q, to: $0) < $0.radius && p.y < ground(q) + $0.radius * 2 }) { h = Hard.Hit(at: p, normal: V3(0, 1, 0), stuff: .wood, away: t); break }
+                t += 0.03
+            } }
+            if let h, x == 0 && y == 0 { return h }; if let h, h.stuff != .sand, h.away < best?.away ?? 99 { best = h }
+        }
+        return best
+    }
+    /// One blow with whatever is in front of you: a tree, something hard, or only air.
+    func swing(_ c: Camera, _ tool: Tool) -> (end: Hands.End, events: [Event]) {
+        let h = hard(c), t = tree(c); let gap = t.map { length($0.at - V2(c.eye.x, c.eye.z)) - $0.radius }
+        if t != nil, h == nil || h!.stuff == .sand || h!.away * cosf(c.pitch) > gap! - 0.05 { return (.bite, strike(c, tool)) }
+        guard let h else { return (.miss, []) }
+        ear = c.eye; let axe = tool == .axe; noise(h.stuff == .sand ? .sand : !axe && h.stuff != .metal ? .punch : h.stuff == .metal ? .metal : h.stuff == .stone ? .stone : .dull, V2(h.at.x, h.at.z))
+        let color: V3; switch h.stuff { case .metal: color = V3(0.75, 0.74, 0.70); case .stone: color = V3(0.38, 0.36, 0.33); case .wood: color = V3(0.30, 0.21, 0.14); case .sand: color = h.at.y < 2.6 ? V3(0.72, 0.64, 0.50) : V3(0.11, 0.075, 0.05) }
+        for _ in 0..<(h.stuff == .sand ? 26 : axe ? (h.stuff == .metal ? 5 : 11) : 3) { piece(h.at + h.normal * 0.02, h.normal * dice.range(0.7, 2.6) + V3(dice.range(-1, 1), dice.range(0, 1.4), dice.range(-1, 1)), size: dice.range(0.005, h.stuff == .sand ? 0.022 : 0.014), long: 1.5, color * dice.range(0.8, 1.2), life: 2.5, leaf: false) }
+        return (.bounce, [])
+    }
+    /// The rush of air, at the start of a swing that will meet nothing.
+    func swish(_ c: Camera) { if tree(c) == nil && hard(c) == nil { ear = c.eye; noise(.swish, V2(ear.x, ear.z)) } }
     func strike(_ c: Camera, _ tool: Tool) -> [Event] { tree(c).map { act(.strike($0.spot, tool, from: V2(c.eye.x, c.eye.z))) } ?? [] }
     func take(_ c: Camera) -> [Event] { item(c).map { act(.pickUp($0, from: V2(c.eye.x, c.eye.z))) } ?? [] }
     private var ear = V3.zero

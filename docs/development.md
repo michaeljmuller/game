@@ -72,6 +72,9 @@ The other important files are:
 - `Walk/Woods.swift` shows what the rules decide: trees that shudder, fall and break.
 - `Walk/Timber.swift` makes the stumps and logs from the shapes of the trees.
 - `Walk/Hands.swift` holds the shape and the movement of the hand and the axe.
+- `Walk/Hard.swift` finds what a swing hits that cannot be cut: metal, stone, dead wood or
+  the ground. Each has its own sound, and the axe bounces off. A swing that meets nothing
+  goes all the way through.
 - `Walk/ToolBar.swift` draws the tool bar.
 - `Walk/WalkRenderer.swift` draws each frame.
 - `Walk/WalkWindow.swift` opens the window and reads the keyboard and mouse.

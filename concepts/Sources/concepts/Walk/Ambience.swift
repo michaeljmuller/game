@@ -22,7 +22,7 @@ final class Ambience {
         // The stream murmurs, and the spring that feeds it is louder.
         let flow = 0.55 * expf(-max(0, Jungle.stream(p).d) / 7) * smooth(4, 14, near) + 1.0 * expf(-length(p - Jungle.atSpring(3, 0)) / 11); brook += (min(1, flow) - brook) * 0.2
     }
-    enum Sound: Int { case punch, chop, creak, crash, take }
+    enum Sound: Int { case punch, chop, creak, crash, take, swish, metal, stone, dull, sand }
     private struct Voice { var kind = Sound.take, age: Float = 9, gain: Float = 0, low: Float = 0, soft: Float = 0, pulse: Float = 0 }
     private var voices = [Voice](repeating: Voice(), count: 8), asked = [Voice](repeating: Voice(), count: 16), askWanted = 0, askDone = 0
     func play(_ s: Sound, away: Float) { asked[askWanted % 16] = Voice(kind: s, age: 0, gain: 1 / (1 + away / 9)); askWanted += 1 }
@@ -37,6 +37,12 @@ final class Ambience {
             if t > 2.6 { return 0 }; v.pulse += dt; if v.pulse > 1 / (9 + 34 * t * t / 3) * (0.7 + 0.6 * rnd()) && v.soft <= 0 { v.pulse = 0; v.soft = 0.004 }; v.soft -= dt
             v.low += (a - v.low) * 0.25; return (sinf(v.pulse * 6.2832 * (330 + 90 * t)) * 0.20 + v.low * 0.25) * expf(-v.pulse * 150) * smooth(0, 0.3, t) * smooth(2.6, 2.1, t) * v.gain
         case .crash: v.low += (a - v.low) * 0.05; v.soft += (a - v.soft) * 0.45; return (0.55 * sinf(w * (44 + 30 * expf(-t * 12))) * expf(-t * 6) + 2.2 * v.low * expf(-t * 4.5) + 0.20 * (v.soft - v.low) * expf(-t * 1.9)) * smooth(0, 0.02, t) * v.gain
+        case .swish: v.low += (a - v.low) * (0.05 + 0.16 * smooth(0, 0.16, t) * smooth(0.34, 0.16, t)); v.soft += (v.low - v.soft) * 0.03; return 0.85 * (v.low - v.soft) * smooth(0, 0.15, t) * smooth(0.36, 0.17, t) * v.gain
+        case .metal: v.low += (a - v.low) * 0.3      // a thin, hollow sheet
+            return (0.16 * sinf(w * 212) * expf(-t * 13) + 0.12 * sinf(w * 547) * expf(-t * 10) + 0.09 * sinf(w * 1183) * expf(-t * 12) + 0.06 * sinf(w * 1974) * expf(-t * 17) + 0.04 * sinf(w * 3121) * expf(-t * 26) + 0.4 * v.low * expf(-t * 120)) * v.gain
+        case .stone: return (0.13 * sinf(w * 2140) * expf(-t * 55) + 0.09 * sinf(w * 3370) * expf(-t * 70) + 0.05 * sinf(w * 5210) * expf(-t * 95) + 0.22 * sinf(w * 150) * expf(-t * 45) + 0.22 * a * expf(-t * 260)) * v.gain
+        case .dull: v.low += (a - v.low) * 0.15; return (0.30 * sinf(w * 168) * expf(-t * 32) + 0.12 * sinf(w * 335) * expf(-t * 48) + 0.8 * v.low * expf(-t * 85)) * v.gain
+        case .sand: v.low += (a - v.low) * 0.12; return (0.9 * v.low * expf(-t * 24) + 0.10 * a * expf(-t * 45) + 0.22 * sinf(w * 76) * expf(-t * 34)) * smooth(0, 0.004, t) * v.gain
         case .take: let u = t > 0.09 ? t - 0.09 : t, f: Float = t > 0.09 ? 470 : 340; return (0.13 * sinf(u * 6.2832 * f) * expf(-u * 48) + 0.06 * sinf(u * 6.2832 * f * 1.63) * expf(-u * 70)) * v.gain
         }
     }
