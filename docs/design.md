@@ -187,9 +187,13 @@ the combined result for each area. We start there:
 - Digging cannot destroy clues, ruins or the only route to a place, and cannot remove ground
   that another player's building stands on without permission.
 
-Open question: a height grid cannot hold tunnels or overhangs. The starting assumption is a
-height grid, with natural caves and arches made as separate objects. Digging your own caves
-needs a 3D ground model, which costs more memory and is harder on the 8 GB machines.
+Decided: no tunnelling. The ground is a height grid, so players can dig down but not under.
+
+Underground spaces may come later as designed places: caves, cellars and buried ruins, made as
+separate objects and placed in the world. They need two things from the terrain:
+- A tile can mark a small opening where the ground is not drawn and does not block movement,
+  so an entrance can lead below the surface.
+- Digging is limited above and around these spaces, so nobody breaks through a ceiling.
 
 Test: a scripted player makes thousands of edits in one place. Frame time, memory, load time
 and save size must stay level.
