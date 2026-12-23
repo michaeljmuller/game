@@ -12,6 +12,17 @@ enum Beach {
         let ds: Float = q > -260 ? 0.10 - 0.0022 * t : 0
         return (p.x - s) / (1 + ds * ds).squareRoot()
     }
+    static let clearing = V2(38, -128), clearingRadius: Float = 23
+    /// Distance from the centre of the old trail, which runs into the jungle and bends out of sight.
+    static func trail(_ p: V2) -> Float {
+        let t = -p.y
+        if t < 16 || t > 190 { return 1000 }
+        let x = 0.300 * t + 1.5 * sinf(t * 0.055) + 0.010 * powf(max(0, t - 132), 2) - 7 * expf(-powf((t - 16) / 22, 2))
+        return abs(p.x - x) / (1 + powf(0.3 + 0.02 * max(0, t - 132), 2)).squareRoot()
+    }
+    /// How far a point is from open ground kept clear for walking and for views.
+    static func open(_ p: V2) -> Float { min(trail(p), length(p - clearing) - clearingRadius + 3) }
+
     static func base(_ p: V2) -> Float {
         let q = p / 1000
         let warp = V2(fbm(V3(q.x * 0.9, 1, q.y * 0.9), 4), fbm(V3(q.x * 0.9, 9, q.y * 0.9), 4)) * 0.4
@@ -225,6 +236,49 @@ func seaplane() -> (plane: Mesh, looseFloat: Mesh) {
     return (m, lost)
 }
 
+func fern(seed: Int) -> Mesh {
+    var r = RNG(seed), m = Mesh()
+    for f in 0..<15 {
+        let a = Float(f) * 2.4 + r.range(-0.3, 0.3), out = V3(cosf(a), 0, sinf(a)), side = V3(-out.z, 0, out.x), L = r.range(0.6, 1.0), s = r.next()
+        func at(_ t: Float) -> V3 { out * (L * t) + V3(0, L * (1.25 * t - 1.15 * t * t), 0) }
+        for k in 2..<44 {
+            let t = Float(k) / 44, p = at(t), w = normalize(at(t + 0.01) - p) * 0.011, len = 0.24 * L * powf(1 - t, 0.75) * min(1, t * 6)
+            for g: Float in [-1, 1] {
+                let tip = p + side * (g * len) + w * 5 - V3(0, len * 0.3, 0), mid = p + side * (g * len * 0.5) + w * 2
+                m.tri(p - w, p + w, mid + w, .palmLeaf, s); m.tri(p - w, mid + w, mid - w, .palmLeaf, s); m.tri(mid - w, mid + w, tip, .palmLeaf, s)
+            }
+        }
+    }
+    return m
+}
+private func weathered(_ p: V3, _ off: Float) -> Float { 0.09 * fbm(p * 1.4 + off, 4) + 0.03 * fbm(p * 6 + off, 3) }
+func stonePost(height H: Float, seed: Int) -> Mesh {
+    var m = Mesh()
+    let off = Float(seed) * 13
+    m.surface(96, 96, .rock, 0.6) { u, v in
+        let a = u * 2 * .pi, c = cosf(a), s = sinf(a), k = 0.31 / powf(powf(abs(c), 6) + powf(abs(s), 6), 1 / 6)
+        let y = H * min(1, v * 1.12), closing = v > 0.893 ? max(0, 1 - (v - 0.893) / 0.107) : 1
+        let groove: Float = abs(y - H * 0.80) < 0.05 || abs(y - H * 0.70) < 0.03 ? 0.86 : 1
+        let q = V3(c * k, y, -s * k), rad = (1 + weathered(q, off) * 2) * groove * closing
+        return V3(q.x * rad + 0.07 * y, y + 0.12 * noise(V3(q.x * 4, off, q.z * 4)) * v, q.z * rad)
+    }
+    return m
+}
+/// A ring of stone blocks with a few missing.
+func stoneArch(seed: Int) -> Mesh {
+    var m = Mesh(), r = RNG(seed)
+    for k in 0..<17 where k != 11 && k != 12 {
+        let a0 = Float(k) / 17 * .pi * 1.16 - 0.08 * .pi, a = a0 + .pi * 1.16 / 34, off = r.next() * 60
+        let radial = V3(cosf(a), sinf(a), 0), along = V3(-sinf(a), cosf(a), 0), c = radial * 2.6 + V3(0, 1.1, r.range(-0.05, 0.05))
+        m.surface(40, 30, .rock, r.next()) { u, v in
+            let th = u * 2 * .pi, ph = v * .pi, d = V3(sinf(ph) * cosf(th), cosf(ph), sinf(ph) * sinf(th))
+            let k = 1 / powf(powf(abs(d.x), 7) + powf(abs(d.y), 7) + powf(abs(d.z), 7), 1 / 7), b = d * k
+            return c + (radial * (b.x * 0.36) + along * (b.y * 0.27) + V3(0, 0, b.z * 0.40)) * (1 + 1.6 * weathered(b * 0.5 + c, off))
+        }
+    }
+    return m
+}
+
 // MARK: - Scene
 
 func beachScene() {
@@ -241,6 +295,7 @@ func beachScene() {
     let trees = add((0..<5).map { broadleaf(height: [15, 18, 13, 20, 16][$0], spread: [1.1, 0.9, 1.4, 0.9, 1.2][$0], leaves: 42_000, leafSize: 0.42, seed: 60 + $0) })
     let shrubs = add((0..<4).map { broadleaf(height: 2.6, spread: 1.5, leaves: 9_000, leafSize: 0.19, seed: 90 + $0, flowers: $0 == 1 ? 0.05 : $0 == 3 ? 0.02 : 0) })
     let grass = add((0..<4).map { grassTuft(seed: 120 + $0) })
+    let ferns = add((0..<3).map { fern(seed: 140 + $0) })
     let rocks = add((0..<4).map { boulder(seed: 30 + $0) })
     let wreck = seaplane()
     let plane = add([wreck.plane, wreck.looseFloat])
@@ -253,17 +308,17 @@ func beachScene() {
     place.append(Placement(mesh: plane, pos: V3(-12.5, 1.22, -29), angle: -0.80))
     put(plane + 1, 1.8, -15.5, 1.1, sink: -0.12)
     // Palms framing the right, leaning out towards the light.
-    for (x, z, k, a, s) in [(10.5, -13, 0, 0.1, 1.0), (14.5, -16.5, 1, -0.2, 1.0), (13.5, -26, 2, 0.35, 1.05), (19, -24, 3, 0.6, 1.0), (17, -37, 0, -0.1, 1.0), (22, -45, 1, 0.3, 1.05), (17.5, -58, 2, 0.0, 1.0)] as [(Float, Float, Int, Float, Float)] { put(palms + k, x, z, a, s) }
+    for (x, z, k, a, s) in [(10.5, -13, 0, 0.1, 1.0), (14.5, -16.5, 1, -0.2, 1.0), (13.5, -26, 2, 0.35, 1.05), (19, -24, 3, 0.6, 1.0), (17, -37, 0, -0.1, 1.0), (22, -45, 1, 0.3, 1.05), (11.5, -57, 2, 0.2, 1.0)] as [(Float, Float, Int, Float, Float)] { put(palms + k, x, z, a, s) }
     for _ in 0..<5200 {
         let p = V2(rng.range(-420, 120), rng.range(-900, 40)), d = Beach.inland(p)
-        if d < 15 || d > 48 || length(p) < 14 || rng.next() > 0.32 { continue }
+        if d < 15 || d > 48 || length(p) < 14 || Beach.open(p) < 4 || rng.next() > 0.32 { continue }
         put(palms + Int(rng.next() * 3.99), p.x, p.y, rng.range(-0.9, 0.9), rng.range(0.75, 1.15))
     }
     for _ in 0..<330_000 {
         let near = rng.next() < 0.35
         let p = near ? V2(rng.range(-420, 500), rng.range(-1000, 60)) : V2(rng.range(-3000, 3600), rng.range(-5600, -500))
         let d = Beach.inland(p)
-        guard d > 30 + 9 * noise(V3(p.x / 14, 3, p.y / 14)), length(p) > 20, land.biome(p) < 0.4 else { continue }
+        guard d > 30 + 9 * noise(V3(p.x / 14, 3, p.y / 14)), length(p) > 20, land.biome(p) < 0.4, Beach.open(p) > 5.8, length(p - V2(25, -84)) > 9 else { continue }
         let y = land.ground(p)
         guard y > 2.4, y < 980 + 200 * fbm(V3(p.x / 300, 1, p.y / 300), 3), land.slopeUp(p) > 0.66 else { continue }
         place.append(Placement(mesh: trees + Int(rng.next() * 4.99), pos: V3(p.x, y - 0.3, p.y), angle: rng.next() * 6.28, scale: rng.range(0.5, 1.25), shade: rng.next()))
@@ -271,9 +326,20 @@ func beachScene() {
     }
     for _ in 0..<26_000 {
         let p = V2(rng.range(-160, 150), rng.range(-330, 25)), d = Beach.inland(p)
-        guard length(p) > 5 else { continue }
+        guard length(p) > 5, Beach.open(p) > 2.6 + 0.8 * noise(V3(p.x / 3, 1, p.y / 3)), length(p - V2(24, -79)) > 7.5 else { continue }
         if d > 19 && d < 60 && rng.next() < smooth(17, 32, d) * smooth(-0.35, 0.2, noise(V3(p.x / 7, 6, p.y / 7))) { put(shrubs + Int(rng.next() * 3.99), p.x, p.y, rng.next() * 6.28, rng.range(0.35, 1.7)) }
         else if d > 11 && d < 30 && noise(V3(p.x / 5, 2, p.y / 5)) > 0.05 { put(grass + Int(rng.next() * 3.99), p.x, p.y, rng.next() * 6.28, rng.range(0.6, 1.1)) }
+    }
+    // Two old posts mark where the trail begins, and a broken arch waits in the clearing.
+    let stones = add([stonePost(height: 3.3, seed: 5), stonePost(height: 2.5, seed: 6), stoneArch(seed: 7)])
+    put(stones, 20.6, -80, 0.3, 1.45, sink: 0.3); put(stones + 1, 27.8, -79, 0.9, 1.45, sink: 0.3)
+    put(stones + 2, 41.5, -139, -0.28, 1.75, sink: 0.5)
+    // Undergrowth crowding the edges of the trail.
+    for _ in 0..<9_000 {
+        let p = V2(rng.range(8, 110), rng.range(-190, -84)), o = Beach.open(p)
+        guard o > 2.0, o < 7, Beach.inland(p) > 22, rng.next() < 0.33 else { continue }
+        if rng.next() < 0.5 { put(shrubs + Int(rng.next() * 3.99), p.x, p.y, rng.next() * 6.28, rng.range(0.2, 0.6)) }
+        else { put(ferns + Int(rng.next() * 2.99), p.x, p.y, rng.next() * 6.28, rng.range(0.7, 1.5)) }
     }
     for _ in 0..<900 {
         let p = V2(rng.range(-120, 60), rng.range(-330, 10)), d = Beach.inland(p)

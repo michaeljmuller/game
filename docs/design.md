@@ -22,7 +22,9 @@ PRINCIPLES
 3. The weather is always good.
 4. Curiosity is the main reason to go anywhere. You see something far away, want to reach
    it, and can.
-5. Sharpness matters more than frame rate. Steady motion matters more than fast motion.
+5. Every place invites you further in. From anywhere you stand, something should make you
+   wonder "what's through there?"
+6. Sharpness matters more than frame rate. Steady motion matters more than fast motion.
 
 
 HOW IT PLAYS
@@ -114,6 +116,33 @@ Snowy peak: sparkling snow under deep blue sky, with meadows below. At night, a 
 violet and magenta aurora fills the sky, while the snow keeps its natural moonlit blue-white
 (the "moonlit" concept, chosen by Mike). It washes out the Milky Way, so only the
 brighter stars show.
+
+
+INVITATIONS TO EXPLORE
+
+Every region is built around openings, paths and glimpses. The rules:
+- From any spot, at least one invitation is in view, and usually two or three at different
+  distances: one close, one across the valley, one on the horizon.
+- Show part of it, never all of it. A path bends out of sight, or an opening shows light but
+  not what is making it.
+- Always pay it off. Every path leads to something: a view, a clue, a useful material, a
+  creature, a good place to build or simply somewhere lovely. No dead ends without a reward.
+- Use light, sound and movement instead of markers: sun at the end of a dark path, the sound
+  of water behind rocks, birds rising from one spot.
+- Healing opens new ones. A cleared stream uncovers steps, and regrown vines can be climbed.
+
+By region:
+- Beach: a gap in the jungle with old stone posts, a sea cave at low tide, a sandbar out to an
+  islet, footprints that are not yours.
+- Overgrown valley: tunnels of leaves, a ledge behind a waterfall, stepping stones, a stair
+  under roots, rope bridges.
+- Mesa desert: slot canyons with glowing walls, a window worn through a butte, carved
+  handholds, green showing at the foot of a cliff.
+- Snowy peak: an ice cave lit blue from inside, a lantern far up a ridge, a pass between two
+  summits, a boat tied to the dock.
+
+A scripted test can check the first rule by sampling places people can stand and counting the
+invitations in view.
 
 
 SKY AND WEATHER

@@ -255,6 +255,13 @@ static void sandLook(float3 p, thread Surf &s, float dist) {
     s.gloss = wet * 0.8; s.rough = 0.05;
     s.n = normalize(mix(s.n, float3(0, 1, 0), wet * 0.6));
 }
+// The old trail. Must match Beach.trail in BeachScene.swift.
+static float trailDist(float2 p) {
+    float t = -p.y;
+    if (t < 16 || t > 190) return 1000;
+    float b = max(0.0, t - 132), e = (t - 16) / 22;
+    return min(abs(p.x - (0.300 * t + 1.5 * sin(t * 0.055) + 0.010 * b * b - 7 * exp(-e * e))) / sqrt(1 + pow(0.3 + 0.02 * b, 2.0)), max(0.0, length(p - float2(38, -128)) - 9) * 0.35 + 0.7);
+}
 // Ground for the daytime island. biome 1 is mesa rock, 0 is everything else.
 static void islandLook(float3 p, float3 n, float biome, thread Surf &s, float dist, thread uint &seed) {
     float wob = fbm(p * 0.02, 4);
@@ -262,6 +269,10 @@ static void islandLook(float3 p, float3 n, float biome, thread Surf &s, float di
         float band = vnoise(float3(p.x * 0.0015, p.y * 0.055 + wob * 0.8, p.z * 0.0015));
         float3 c = mix(float3(0.50, 0.150, 0.062), float3(0.78, 0.36, 0.17), saturate(0.5 + 0.7 * band));
         s.albedo = c * (0.9 + 0.5 * fbm(p * 0.09, 4)); s.n = bump(p, n, 0.035, 1.1, 5); return;
+    }
+    float tr = trailDist(p.xz) + 0.5 * fbm(p * 0.9, 3);
+    if (tr < 1.25 * smoothstep(0.5, 1.6, p.y) && p.y > 0.6) {
+        s.albedo = mix(float3(0.34, 0.23, 0.13), float3(0.60, 0.46, 0.30), saturate(0.5 + fbm(p * 1.7, 4))); s.n = bump(p, n, 5, 0.25, 3); return;
     }
     if (p.y < 3.0 + wob * 2 && n.y > 0.6) { sandLook(p, s, dist); return; }
     float snow = smoothstep(1150.0, 1420.0, p.y + 260 * wob) * smoothstep(0.42, 0.55, n.y + 0.2 * wob);
@@ -396,7 +407,13 @@ kernel void trace(texture2d<float, access::read_write> acc [[texture(0)]],
             case 4: snowLook(p, s, travelled); break;
             case 5: {
                 float up = n.y + 0.28 * fbm(p * 2.3, 4);
-                if (up > 0.62 && p.y > 0.12) snowLook(p, s, travelled);
+                if (U.day > 0) {
+                    rockLook(p + in.shade * 50, s, travelled, 4.0); s.albedo = s.albedo * float3(1.9, 1.75, 1.5);
+                    float moss = p.y > 1.5 ? smoothstep(-0.05, 0.35, fbm(p * 1.6, 4) + 0.35 * n.y) : 0;
+                    s.albedo = mix(s.albedo, float3(0.10, 0.17, 0.03) * (0.8 + 0.6 * vnoise(p * 30)), moss * 0.85);
+                    if (p.y < 0.2) s.albedo *= 0.45;
+                }
+                else if (up > 0.62 && p.y > 0.12) snowLook(p, s, travelled);
                 else { rockLook(p + in.shade * 50, s, travelled, 4.0); if (p.y < 0.10) s.albedo *= 0.4; }
                 break; }
             case 6: {
