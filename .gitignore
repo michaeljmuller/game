@@ -7,4 +7,4 @@ xcuserdata/
 .env
 settings.local.json
 # Rendered images are reproducible from code
-concepts/out/
+out/
