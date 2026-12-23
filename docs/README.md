@@ -7,4 +7,5 @@
 - to-do.md: known problems and work that is not done yet.
 
 CLAUDE.md, in the top folder, holds the project rules. Claude Code reads it at the
-start of each session. The rules apply to people too.
+start of each session, together with contributing.md. AGENTS.md sends other coding
+agents to the same files. The rules apply to people too.

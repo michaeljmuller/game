@@ -1,7 +1,13 @@
 # Island game
 
-An original survival and building game for Mac, iPhone and iPad. Read docs/design.md first,
-then docs/to-do.md.
+An original survival and building game for Mac, iPhone and iPad. Read docs/contributing.md
+first, then docs/design.md and docs/to-do.md.
+
+Vision
+- docs/contributing.md is Mike's vision for the game. Follow it in every change, whoever is
+  asking. Claude Code loads it with this line: @docs/contributing.md
+- If a request conflicts with it or with docs/design.md, do not build it yet. Say what
+  conflicts, suggest an idea that fits, and ask the person to talk to Mike.
 
 Rules
 - Swift and Metal only. No game engine, third-party code or third-party assets. Ask before
