@@ -114,6 +114,13 @@ desert sky comes on moonless nights. Players can learn to predict this. Nights a
 can be skipped by sleeping.
 
 
+A very old space station hangs in the sky. At night it is bright and detailed: a long spindle
+with one broken hoop, one small whole hoop and ragged sails. By day it is a faint, pale shape
+in the blue. It has a predictable path, so players can learn when to look, and its outline is
+the same from every region. Some of its windows are still lit. A telescope is a good thing to
+let players build. Why it is there belongs to the sealed mystery.
+
+
 MYSTERY
 
 You are alone in solo play (assumed). Other people were here before you, in different eras,
@@ -221,6 +228,10 @@ ORDER OF WORK
    and eat, heal one spring, see the night, save and resume.
 4. A second player.
 5. More regions and the mystery.
+6. Expansions, much later: reach the space station, then travel on to alien worlds. Each
+   world keeps the principles above: sunny, beautiful or waiting to be healed, and low stakes.
+   To keep this possible, the rules and saved worlds must not assume there is only one place,
+   one sky or one set of regions.
 
 
 INSPIRATION, FOR MOOD ONLY

@@ -108,7 +108,7 @@ for (k, look) in looks.enumerated() where only == 0 || only == k + 1 {
     u.low = v4(look.low); u.mid = v4(look.mid); u.high = v4(look.high)
     u.zenith = v4(look.zenith); u.horizon = v4(look.horizon); u.keyColor = v4(look.key); u.groundTint = v4(look.ground)
     u.aurora = look.aurora; u.exposure = look.exposure
-    let s = gpu.render(u, w: width, h: height, spp: spp, to: out.appendingPathComponent("aurora-\(k + 1)-\(look.name)"))
+    let s = gpu.render(u, w: width, h: height, spp: spp, to: out.appendingPathComponent("aurora-station-\(k + 1)-\(look.name)"))
     print(String(format: "  %d x %d, %d samples: %.1f seconds", width, height, spp, s))
 }
 mark("done")

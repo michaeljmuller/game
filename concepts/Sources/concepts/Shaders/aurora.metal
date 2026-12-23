@@ -115,6 +115,43 @@ static float4 moon(float3 d, float3 c, float rad, float3 lit, float3 tint) {
     float alb = 0.75 + 0.35 * fbm(n * 2.6 + rad * 900, 5) + 0.12 * fbm(n * 11, 3);
     return float4(tint * alb * (l * 3.0), smoothstep(1.0, 0.98, r2));
 }
+// The old station: a long spindle, one broken hoop, one small whole hoop and two ragged sails.
+static float seg(float2 p, float2 a, float2 b) { float2 d = b - a; return length(p - a - d * saturate(dot(p - a, d) / dot(d, d))); }
+static float4 station(float3 d, float3 c, float rad) {
+    if (dot(d, c) < 0.99) return 0;
+    float3 x = normalize(cross(float3(0, 1, 0), c)), y = cross(c, x);
+    float2 q = float2(dot(d, x), dot(d, y)) / rad;
+    q = float2(q.x * 0.90 - q.y * 0.44, q.x * 0.44 + q.y * 0.90);
+    if (dot(q, q) > 2.2) return 0;
+    float aa = 0.00022 / rad;
+    float hull = seg(q, float2(0, -1.15), float2(0, 1.0)) - mix(0.012, 0.045, smoothstep(1.2, 0.0, abs(q.y)));
+    hull = min(hull, length(q * float2(1, 0.55) - float2(0, 0.06)) - 0.095);
+    // Hoops seen at an angle. The large one has a piece missing.
+    float2 e = float2(q.x, (q.y - 0.12) / 0.30);
+    float ang = atan2(e.y, e.x);
+    float hoop = abs(length(e) - 0.72) * mix(1.0, 0.36, abs(sin(ang))) - 0.026;
+    if (ang > 0.35 && ang < 1.25 + 0.08 * sin(q.x * 60)) hoop = 1;
+    float2 f = float2(q.x, (q.y + 0.62) / 0.30);
+    float small = abs(length(f) - 0.30) * mix(1.0, 0.36, abs(sin(atan2(f.y, f.x)))) - 0.018;
+    float spoke = min(seg(q, float2(-0.72, 0.12), float2(0.72, 0.12)), seg(q, float2(-0.30, -0.62), float2(0.30, -0.62))) - 0.007;
+    float sail = 1;
+    for (int k = -1; k <= 1; k += 2) {
+        float2 s = float2(q.x * k, q.y - 0.72);
+        float edge = 0.50 - 0.10 * step(0.5, fract(s.y * 9 + k * 0.3)) * step(0.0, float(k));
+        sail = min(sail, max(max(0.07 - s.x, s.x - edge), abs(s.y + s.x * 0.25) - 0.13));
+    }
+    float body = min(min(hull, hoop), min(small, spoke));
+    float cover = smoothstep(aa, -aa, min(body, sail));
+    float light = 0.35 + 0.65 * smoothstep(0.7, -0.7, q.x + 0.5 * q.y);
+    float panel = 0.75 + 0.35 * step(0.35, fract(q.y * 14)) * step(0.2, fract(q.x * 11));
+    float3 col = (sail < body ? float3(0.30, 0.42, 0.85) : float3(1.0, 0.90, 0.76)) * light * panel * 1.25;
+    // A few windows are still lit.
+    if (hoop < 0 || hull < 0) {
+        float2 cell = floor(q * 34);
+        if (h01(int3(int2(cell), 77)) > 0.90) col += float3(1.0, 0.55, 0.18) * 5 * smoothstep(0.45, 0.15, length(fract(q * 34) - 0.5));
+    }
+    return float4(col, cover);
+}
 constexpr sampler skyS(filter::linear, mip_filter::linear, s_address::repeat, t_address::clamp_to_edge);
 static float3 skyColor(float3 d, texture2d<float> sky, bool sharp, float3 tint) {
     d.y = max(d.y, 0.0);
@@ -127,6 +164,8 @@ static float3 skyColor(float3 d, texture2d<float> sky, bool sharp, float3 tint) 
         a = mix(a, m.rgb + a, m.a);
         m = moon(d, normalize(float3(-0.71, 0.345, -1)), 0.0070, float3(-0.35, -0.45, -0.25), float3(0.75, 0.88, 1.0));
         a = mix(a, m.rgb + a, m.a);
+        m = station(d, normalize(float3(0.27, 0.350, -0.98)), 0.034);
+        a = mix(a, m.rgb + a * 0.15, m.a);
     }
     return a;
 }
