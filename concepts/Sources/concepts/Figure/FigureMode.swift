@@ -60,6 +60,13 @@ func compareWalks(_ recordings: [Recording]) {
     let real = recordings.compactMap { Walk($0.name, $0.figures, dt: $0.dt) }
     for w in [own] + real { print(String(format: "  %@: %.2f m/s, %.0f steps a minute, %.2f m for two steps, a foot rests %.0f%% of the time", w.name.padding(toLength: 8, withPad: " ", startingAt: 0), w.speed, w.steps, w.stride, w.stance * 100) + (w.name == "ours" ? String(format: ", a heel %.0f%%", w.heelDown * 100) : "")) }
     guard !real.isEmpty else { print("  No recordings found"); return }
+    // Posture: how far ahead of the hips each part is, for a body with legs as long as the man's
+    func posture(_ name: String, _ f: [Figure]) {
+        let long = { (q: Figure) -> Float in length(q.hip[0] - q.knee[0]) + length(q.knee[0] - q.ankle[0]) }, n = Float(f.count), size = 0.85 / long(f[0]) * 1000
+        func mean(_ g: (Figure) -> Float) -> Float { f.map(g).reduce(0, +) / n }
+        print("  \(name.padding(toLength: 8, withPad: " ", startingAt: 0)): ahead of the hips: " + String(format: "waist %.0f mm, shoulders %.0f, neck %.0f, head %.0f, hands %.0f; the head points %.0f degrees up", mean { $0.waist.x - $0.hips.x } * size, mean { ($0.shoulder[0].x + $0.shoulder[1].x) / 2 - $0.hips.x } * size, mean { $0.neck.x - $0.hips.x } * size, mean { $0.head.x - $0.hips.x } * size, mean { ($0.wrist[0].x + $0.wrist[1].x) / 2 - $0.hips.x } * size, mean { $0.measure(.headNod) }))
+    }
+    print(""); posture("ours", ownWalk()); for r in recordings { posture(r.name, r.figures) }
     print("\n  Movement over two steps: middle, size (highest minus lowest) and when it is highest, as a percentage. The right heel lands at 0.")
     func pad(_ s: String, _ n: Int) -> String { s.padding(toLength: n, withPad: " ", startingAt: 0) }
     print("  " + pad("", 26) + pad("ours", 22) + "recorded, average      smallest to largest size")

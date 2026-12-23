@@ -131,7 +131,7 @@ final class Person {
         }
         set(.hips, hipsR, hipsAt)
         let chestTurn = C.chestTurn.at(cycle) * deg * gait.chestTurn * loose(4) + drift(1), chestSide = C.chestSide.at(cycle) * deg * gait.chestLean * loose(5) + drift(2), chestLean = C.chestLean.move(cycle) * deg * gait.chestLean * loose(6)
-        let chestR = body * Self.about(Y, chestTurn + 0.13 * spin) * Self.about(X, chestSide + 0.040 * lean - 0.045 * spin * speed) * Self.about(Z, -0.035 * go - 0.050 * care - 0.060 * still + 0.006 * breath - chestLean)
+        let chestR = body * Self.about(Y, chestTurn + 0.13 * spin) * Self.about(X, chestSide + 0.040 * lean - 0.045 * spin * speed) * Self.about(Z, -0.035 * go - 0.050 * care - 0.060 * still + 0.006 * breath - chestLean - 0.030 * gait.slouch)
         set(.chest, chestR, on(.hips, S.waist))
         // Looks at someone who is close, and glances around otherwise
         let me = on(.chest, S.neck) + V3(0, 0.15, 0), to = body.transpose * (player - me), d = length(to), side = atan2f(-to.z, to.x)
@@ -139,14 +139,14 @@ final class Person {
         let head = V2(max(-1.05, min(1.05, aim.x * 0.85 + 0.42 * spin)), max(-0.35, min(0.35, aim.y * 0.8))); headTurn += (head - headTurn) * 0.055
         gaze = simd_clamp(aim - headTurn, V2(-0.45, -0.25), V2(0.45, 0.25))
         nextBlink -= 1.0 / 60; if nextBlink < 0 { nextBlink = r.range(1.8, 5.5) }; blink = smooth(0.16, 0.10, nextBlink) * smooth(0, 0.05, nextBlink)
-        set(.head, body * Self.about(Y, headTurn.x - (C.headTurn.at(cycle) * deg * gait.head) * go + drift(3)) * Self.about(X, 0.4 * chestSide + drift(4)) * Self.about(Z, headTurn.y - 0.20 * care + C.headNod.move(cycle) * deg * gait.head * go), on(.chest, S.neck))
+        set(.head, body * Self.about(Y, headTurn.x - (C.headTurn.at(cycle) * deg * gait.head) * go + drift(3)) * Self.about(X, 0.4 * chestSide + drift(4)) * Self.about(Z, headTurn.y - 0.20 * care - 0.055 * gait.slouch + C.headNod.move(cycle) * deg * gait.head * go), on(.chest, S.neck) + body * V3(0.020, -0.006, 0) * gait.slouch)      // the neck reaches a little ahead
         // Arms swing against the legs
         for (i, s) in [Float(1), -1].enumerated() {
             let m = V3(1, 1, s), t = cycle + (i == 0 ? 0 : 0.5), much = loose(7 + Float(i)) * (i == 0 ? 0.95 : 1.05), set3: [Bone] = i == 0 ? [.armR, .foreR, .handR] : [.armL, .foreL, .handL]
             // The recorded angles are measured from straight down. The arm of the model already leans a little.
             let swing = C.arm.at(t) * deg * gait.arms * much + 0.047 * go, out = C.armOut.move(t) * deg * gait.armsOut * much, bend = C.elbow.move(t) * deg * gait.elbows * much, hand = C.wrist.move(t) * deg * gait.hands * much
             let trunk = mix3(chestR, body, go), up = trunk * Self.about(Y, chestTurn * 0.5) * Self.about(Z, swing + (0.07 + 0.012 * breath) * still) * Self.about(X, s * (0.030 * still - 0.015 * go) - s * (out - 0.09 * care)) * Self.about(Y, s * (0.02 + 0.14 * still))
-            set(set3[0], up, on(.chest, S.shoulder * m) + V3(0, 0.002 * breath, 0))
+            set(set3[0], up, on(.chest, S.shoulder * m) + V3(0, 0.002 * breath, 0) + chestR * V3(0.010, -0.009, 0) * gait.slouch)      // relaxed shoulders hang down and forward
             let fore = up * Self.about(Y, s * (0.05 + 0.15 * still)) * Self.about(Z, 0.17 + 0.11 * go + bend); set(set3[1], fore, on(set3[0], S.elbow * m))
             set(set3[2], fore * Self.about(Y, s * 0.15) * Self.about(Z, 0.05 + hand), on(set3[1], S.wrist * m))
         }
