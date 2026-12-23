@@ -725,7 +725,8 @@ fragment Pixel personFragment(PersonOut in [[stage_in]], constant Frame &F [[buf
             c = mix(c, float3(0.030, 0.018, 0.014), around * smoothstep(0.0016, 0.0003, abs(edge)) * 0.85); c *= 1 - 0.12 * near(m, float3(0.068, 0.000, 0.031), float3(0.02, 0.015, 0.022));
             c = mix(c, c * float3(0.86, 0.84, 0.86), 0.95 * smoothstep(-0.045, -0.075, m.y) * step(0.0, m.x) * smoothstep(-0.13, -0.10, m.y) * (0.8 + 0.4 * vnoise(l * 900) * fine));       // where a beard would grow
             hollow *= 1 - 0.5 * near(m, float3(0.0975, -0.0455, 0.0063), float3(0.007, 0.005, 0.0045));
-            hollow *= 1 - 0.40 * near(m, float3(0.030, -0.125, 0.0), float3(0.070, 0.028, 0.060));
+            // Under the jaw: an even, soft shade. A dark spot there looks like a lump.
+            float under = smoothstep(-0.100, -0.125, h.y) * smoothstep(-0.184, -0.150, h.y); hollow = mix(hollow, 0.62 + 0.30 * smoothstep(-0.125, -0.185, h.y), 0.75 * under);
         } else if (l.y < 0.20) {
             float2 t[5] = { float2(0.186, -0.032), float2(0.184, -0.008), float2(0.175, 0.0105), float2(0.164, 0.0275), float2(0.149, 0.0425) };
             for (int i = 0; i < 5; i++) { float2 q = float2(l.x - t[i].x + 0.004, abs(l.z) - 0.100 - t[i].y); float nail = smoothstep(1.0, 0.85, length(q / float2(0.0070, i == 0 ? 0.0085 : 0.0050))) * step(0.4, in.n.y) * step(0.010, l.y); c = mix(c, float3(0.68, 0.43, 0.34), nail * 0.8); s.rough = mix(s.rough, 0.22, nail); }
@@ -798,7 +799,7 @@ fragment Pixel personFragment(PersonOut in [[stage_in]], constant Frame &F [[buf
     // Cloth and skin near each other shade each other a little: under the hat, the arms and the hem.
     float3 c = light(s, p, n, v, sh, 1 - 0.80 * shut, U, sky) * mix(pow(hollow, 0.85), 1.0, 0.30 * sh * saturate(dot(n, U.keyDir.xyz)));
     // Bright sand lights a person from below.
-    c += s.albedo * U.keyColor.rgb * float3(0.13, 0.115, 0.09) * saturate(0.5 - 0.5 * n.y) * hollow * hollow * (1 - shut) * (l.y > 1.46 && k == 0 ? 0.45 : 1.0);      // his own chest hides most of the sand from his chin
+    c += s.albedo * U.keyColor.rgb * float3(0.13, 0.115, 0.09) * saturate(0.5 - 0.5 * n.y) * hollow * hollow * (1 - shut) * (l.y > 1.46 && k == 0 ? 0.65 : 1.0);      // his own chest hides most of the sand from his chin
     // Light that does get into a crease of skin comes out redder.
     if (blood > 0) c *= mix(float3(1.12, 0.97, 0.92), float3(1), smoothstep(0.25, 0.95, hollow));
     if (blood > 0) { float nl = dot(n, U.keyDir.xyz); c += s.albedo * U.keyColor.rgb * float3(0.30, 0.075, 0.035) * (saturate((nl + 0.35) / 1.35) - saturate(nl)) * mix(0.35, 1.0, sh) * hollow; }

@@ -82,10 +82,10 @@ final class Person {
             let u = max(0, min(1, (t - Self.stance) / (1 - Self.stance)))
             // The foot already moves when it leaves the sand, and still moves when it lands. A stop at either end looks like a machine.
             let e = Self.curve(u, 0, 1, 0.60 * go, 0.30 * go)
-            at = f.from + (f.at - f.from) * e; turn = f.fromYaw + (f.yaw - f.fromYaw) * e; lift = (0.030 + 0.045 * go) * mix(1, gait.lift, go) * sinf(.pi * u) * (1 - 0.35 * u)
+            at = f.from + (f.at - f.from) * e; turn = f.fromYaw + (f.yaw - f.fromYaw) * e; lift = (0.030 + 0.012 * go) * mix(1, gait.lift, go) * sinf(.pi * u) * (1 - 0.35 * u)
             // The foot goes on peeling off the sand after the toes leave it, hangs, and then swings up to land on the heel
-            pitch = (u < Self.peel ? Self.curve(u / Self.peel, -push, -1.55 * push, -0.6 * push, 0) : Self.curve(min(1, (u - Self.peel) / 0.72), -1.55 * push, Self.heel, 0, 0)) * go
-        } else { pitch = (Self.heel * powf(max(0, 1 - t / 0.12), 1.3) - push * powf(max(0, min(1, (t - 0.31) / (Self.stance - 0.31))), 2)) * go }
+            pitch = (u < Self.peel ? Self.curve(u / Self.peel, -push, -1.55 * push, -0.86 * push, 0) : Self.curve(min(1, (u - Self.peel) / 0.72), -1.55 * push, Self.heel, 0, 0)) * go
+        } else { pitch = (Self.heel * powf(max(0, 1 - t / 0.12), 1.3) - push * powf(max(0, min(1, (t - 0.36) / (Self.stance - 0.36))), 2.4)) * go }
         let e: Float = 0.09, F = Self.front(turn), slope = atan2f(ground(at + F * e) - ground(at - F * e), 2 * e) * (f.swinging ? 0.5 : 1)
         // The foot rolls over the heel, then over the ball
         let R = Self.about(Y, turn) * Self.about(Z, slope + pitch), flat = Self.about(Y, turn) * Self.about(Z, slope), pivot = pitch > 0 ? V3(-0.055, -S.sole, S.ankle.z * s) : V3(S.ball.x, -S.sole, S.ankle.z * s)
@@ -102,7 +102,7 @@ final class Person {
         // The soles rest on the sand under each foot, and the hips follow the lower one.
         let floor = feet.map { ground($0.at) }, base = min(floor[0], floor[1]) * 0.6 + (floor[0] + floor[1]) * 0.2; height += (base - height) * 0.12
         let sway = V3(0, 0, C.sway.at(cycle) * mm * gait.sway * loose(1) + 0.030 * lean), ahead = C.surge.move(cycle) * mm * gait.surge * go + 0.028 * still
-        var hipsAt = V3(pos.x, height + S.sole + 0.96 + 0.010 * still - 0.022 * go + C.bounce.move(cycle) * mm * gait.bounce * go, pos.y) + body * (sway + V3(ahead, 0, 0))
+        var hipsAt = V3(pos.x, height + S.sole + 0.96 + 0.010 * still - 0.036 * go + C.bounce.move(cycle) * mm * gait.bounce * go, pos.y) + body * (sway + V3(ahead, 0, 0))
         let hipsR = body * Self.about(Y, C.hipTurn.at(cycle) * deg * gait.hipTurn * loose(2)) * Self.about(X, -C.hipDrop.at(cycle) * deg * gait.hipDrop * loose(3) - 0.050 * lean) * Self.about(Z, -0.04 * go)
         func set(_ b: Bone, _ R: simd_float3x3, _ at: V3) { bones[b.rawValue] = Self.place(R, at, S.joint(b)) }
         func on(_ b: Bone, _ p: V3) -> V3 { let q = bones[b.rawValue] * SIMD4(p, 1); return V3(q.x, q.y, q.z) }
