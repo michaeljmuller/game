@@ -7,7 +7,8 @@ func option(_ name: String, _ fallback: Int) -> Int {
     guard let k = args.firstIndex(of: "--" + name), k + 1 < args.count, let v = Int(args[k + 1]), v > 0 else { return fallback }
     args.removeSubrange(k...(k + 1)); return v
 }
-let width = option("width", 5120), height = option("height", 2160), spp = option("samples", 128), only = option("variation", 0), resolution = option("resolution", 67), seconds = option("seconds", 0), windowShare = option("window", 0)
+let width = option("width", 5120), height = option("height", 2160), spp = option("samples", 128), only = option("variation", 0), resolution = option("resolution", 67), playing = args.starts(with: ["walk", "play"]), seconds = option("seconds", playing ? 26 : 0), windowShare = option("window", 0)
+let newIsland = args.contains("--new"); args.removeAll { $0 == "--new" }
 let recording = !args.contains("--no-record"); args.removeAll { $0 == "--no-record" }
 guard args == ["aurora"] || args == ["beach"] || args == ["valley"] || args == ["desert"] || args.first == "walk" || args.first == "figure" else {
     fail("Usage: concepts aurora|beach|valley|desert|walk|figure [--width 5120] [--height 2160] [--samples 128] [--variation 1-3]")

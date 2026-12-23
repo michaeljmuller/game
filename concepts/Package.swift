@@ -4,8 +4,9 @@ import PackageDescription
 let package = Package(
     name: "concepts",
     platforms: [.macOS(.v14)],
+    dependencies: [.package(path: "../rules")],
     targets: [
-        .executableTarget(name: "concepts", resources: [.copy("Shaders")],
+        .executableTarget(name: "concepts", dependencies: [.product(name: "IslandRules", package: "rules")], resources: [.copy("Shaders")],
                           swiftSettings: [.unsafeFlags(["-Ounchecked"], .when(configuration: .release))])
     ]
 )

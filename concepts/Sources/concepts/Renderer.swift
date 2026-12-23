@@ -151,6 +151,16 @@ final class Renderer {
         return secs
     }
 
+    /// A picture for sharing, with 8 bits for each color.
+    static func pngData(_ px: [Float16], _ w: Int, _ h: Int) -> Data? {
+        var o = [UInt8](repeating: 255, count: w * h * 4); let table = (0...4095).map { i -> UInt8 in let c = Float(i) / 4095; return UInt8((c <= 0.0031308 ? c * 12.92 : 1.055 * powf(c, 1 / 2.4) - 0.055) * 255 + 0.5) }
+        // The dark end of the table is too coarse, so it is worked out there.
+        for i in 0..<(w * h * 4) where i % 4 != 3 { let c = min(max(Float(px[i]), 0), 1); o[i] = c < 0.05 ? UInt8((c <= 0.0031308 ? c * 12.92 : 1.055 * powf(c, 1 / 2.4) - 0.055) * 255 + 0.5) : table[Int(c * 4095)] }
+        let out = NSMutableData(), info = CGBitmapInfo(rawValue: CGImageAlphaInfo.noneSkipLast.rawValue)
+        guard let from = CGDataProvider(data: Data(o) as CFData), let img = CGImage(width: w, height: h, bitsPerComponent: 8, bitsPerPixel: 32, bytesPerRow: w * 4, space: CGColorSpace(name: CGColorSpace.displayP3)!, bitmapInfo: info, provider: from, decode: nil, shouldInterpolate: false, intent: .defaultIntent),
+              let dst = CGImageDestinationCreateWithData(out, UTType.png.identifier as CFString, 1, nil) else { return nil }
+        CGImageDestinationAddImage(dst, img, nil); return CGImageDestinationFinalize(dst) ? out as Data : nil
+    }
     static func writePNG(_ px: [Float], _ w: Int, _ h: Int, _ url: URL) {
         var o = [UInt16](repeating: 0, count: w * h * 4), clipped = 0
         for i in 0..<(w * h * 4) {

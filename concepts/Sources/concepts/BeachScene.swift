@@ -297,7 +297,7 @@ func stoneArch(seed: Int) -> Mesh {
 // MARK: - Scene
 
 /// Everything on the beach, ready for either the still renderer or the real-time one.
-struct BeachWorld { var land: Terrain, meshes: [Mesh], place: [Placement], groups: [String: Range<Int>], kinds: [Int: ObjectKind] = [:] }
+struct BeachWorld { var land: Terrain, meshes: [Mesh], place: [Placement], groups: [String: Range<Int>], kinds: [Int: ObjectKind] = [:], timber: [Int: Timber] = [:] }
 
 /// The real-time version draws ground and sea its own way, so it leaves those meshes empty.
 func beachWorld(groundMeshes: Bool) -> BeachWorld {

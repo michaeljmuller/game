@@ -12,7 +12,8 @@ struct Frame {
     float4 patchBox, farBox, canopyBox;                 // min x, min z, 1/size, texture width
 };
 struct Kind { float4 lodEnd; uint firstSlot, lods; float radius, midY; };
-struct Placed { packed_float3 pos; float angle, scale, shade; uint kind, pad; };
+// tilt: which way it leans, and how far. butt: where a falling tree is cut, and how thick it is there. fade: 1 is solid, 0 is gone.
+struct Placed { packed_float3 pos; float angle, scale, shade; uint kind, tilt, tilt0, butt; float fade; };
 struct CullView { float4 plane[5]; float4 eye; uint count, firstSlot, minLod; float reach; float shadowPass, lodScale; uint fadeSlot; float pad; };
 struct DrawArgs { uint indexCount; atomic_uint instanceCount; uint indexStart; int baseVertex; uint baseInstance; };
 
@@ -47,12 +48,26 @@ static float3 sway(float3 root, float h, float T) {         // the whole plant l
     float a = (0.0016 * h * h + 0.007 * h) * g;
     return float3(0.8, 0, 0.6) * a * (0.62 + 0.38 * sin(T * 1.25 + ph)) + float3(-0.6, 0, 0.8) * a * 0.32 * sin(T * 0.93 + ph * 1.7);
 }
+static float tiltOf(uint t) { return float(as_type<short2>(t).y) * (M_PI_F / 32767); }
+static float3 lean(float3 v, uint t) {
+    if ((t >> 16) == 0) return v;
+    float a = float(t & 65535u) * (2 * M_PI_F / 65536), r = tiltOf(t), c = cos(r), s = sin(r); float3 D = float3(cos(a), 0, sin(a)); float along = dot(v, D);
+    return v + D * (along * c + v.y * s - along) + float3(0, v.y * c - along * s - v.y, 0);
+}
+// A falling tree turns about its cut, and has nothing below it.
+static float3 stand(float3 l, Placed p, uint t) {
+    float cut = 0;
+    if (p.butt != 0) { float2 b = float2(as_type<half2>(p.butt)); cut = b.x * p.scale; if (l.y < b.x) { l.y = b.x; l.xz *= min(1.0, b.y / max(length(l.xz), 1e-4)); } }
+    float c = cos(p.angle), s = sin(p.angle); l = float3(l.x * c + l.z * s, l.y, -l.x * s + l.z * c) * p.scale; l.y -= cut; l = lean(l, t); l.y += cut; return l;
+}
+static float calm(uint t) { return (t >> 16) == 0 ? 1.0 : saturate(cos(tiltOf(t))); }      // what lies on the ground does not sway
 // ---------- choosing what to draw ----------
 kernel void cull(device const Placed *P [[buffer(0)]], device const Kind *K [[buffer(1)]], constant CullView &C [[buffer(2)]],
                  device DrawArgs *args [[buffer(3)]], device uint *ids [[buffer(4)]], uint i [[thread_position_in_grid]]) {
     Placed p = P[i]; Kind k = K[p.kind];
+    if (p.scale <= 0) return;
     float r = k.radius * p.scale;
-    float3 c = float3(p.pos) + float3(0, k.midY * p.scale, 0);
+    float3 c = float3(p.pos) + lean(float3(0, k.midY * p.scale, 0), p.tilt);
     for (int j = 0; j < 5; j++) if (dot(C.plane[j], float4(c, 1)) < -r) return;
     float d = length(c - C.eye.xyz);
     if (C.shadowPass > 0) { if (d > C.reach + r) return; }
@@ -68,6 +83,9 @@ kernel void cull(device const Placed *P [[buffer(0)]], device const Kind *K [[bu
     // Close to a change of detail, both levels are drawn in complementary dots, so one melts into the other.
     // Something that is about to vanish altogether thins out over the last third of its distance.
     float end = k.lodEnd[lod], from = lod + 1 < k.lods ? 0.72 : 0.68, t = (v / end - from) / (1 - from);
+    if (C.shadowPass == 0 && p.fade < 1) {
+        uint a = C.fadeSlot + k.firstSlot + lod; ids[args[a].baseInstance + atomic_fetch_add_explicit(&args[a].instanceCount, 1, memory_order_relaxed)] = i | (uint(clamp(p.fade, 0.001, 0.999) * 2047) << 20); return;
+    }
     if (C.shadowPass == 0 && t > 0 && end < 5000) {
         uint q = uint(clamp(1 - t, 0.001, 0.999) * 2047) << 20, a = C.fadeSlot + k.firstSlot + lod;
         ids[args[a].baseInstance + atomic_fetch_add_explicit(&args[a].instanceCount, 1, memory_order_relaxed)] = i | q;
@@ -323,10 +341,10 @@ static float3 breeze(float3 p, float3 lp, float aux, Placed o, float T, thread f
 vertex ObjOut objVertex(uint vid [[vertex_id]], uint iid [[instance_id]], constant Frame &F [[buffer(0)]], device const Vtx *V [[buffer(1)]],
                         device const Placed *P [[buffer(2)]], device const uint *ids [[buffer(3)]]) {
     Vtx v = V[vid]; Placed p = P[idOf(ids[iid])]; float3 tw, tw0;
-    ObjOut o; o.fade = fadeOf(ids[iid]); o.lp = float3(v.p); o.uv = twigOf(v.aux) >= 0 ? twigUV(float3(v.n)) : 0; o.n = normalize(turn(float3(v.n), p.angle)); o.aux = v.aux; o.shade = p.shade; o.base = p.pos.y;
-    float3 w = turn(float3(v.p), p.angle) * p.scale + float3(p.pos);
-    o.wp = w + breeze(w, o.lp, v.aux, p, F.eye.w, tw); o.n += tw * 0.16;       // trembling leaves catch the light
-    float3 b = w + breeze(w, o.lp, v.aux, p, F.prev.w, tw0);
+    ObjOut o; o.fade = fadeOf(ids[iid]); o.lp = float3(v.p); o.uv = twigOf(v.aux) >= 0 ? twigUV(float3(v.n)) : 0; o.n = normalize(lean(turn(float3(v.n), p.angle), p.tilt)); o.aux = v.aux; o.shade = p.shade; o.base = p.pos.y;
+    float3 w = stand(float3(v.p), p, p.tilt) + float3(p.pos), w0 = p.tilt == p.tilt0 ? w : stand(float3(v.p), p, p.tilt0) + float3(p.pos);
+    o.wp = w + breeze(w, o.lp, v.aux, p, F.eye.w, tw) * calm(p.tilt); o.n += tw * 0.16;       // trembling leaves catch the light
+    float3 b = w0 + breeze(w0, o.lp, v.aux, p, F.prev.w, tw0) * calm(p.tilt0);
     o.pos = F.viewProj * float4(o.wp, 1); o.cur = F.plainViewProj * float4(o.wp, 1); o.old = F.prevViewProj * float4(b, 1);
     return o;
 }
@@ -345,7 +363,12 @@ static void objLook(int mat, float shade, float inst, float3 lp, float3 p, float
         s.albedo = mix(s.albedo, float3(0.10, 0.17, 0.03) * (0.8 + 0.6 * vnoise(p * 30)), moss * 0.85);
         s.albedo *= mix(0.45, 1.0, smoothstep(0.10, 0.34, p.y + 0.10 * vnoise(p * 4)));
         break; }
-    case 8: s.gloss = 0.8; s.albedo = float3(0.06, 0.055, 0.05); break;
+    case 6: {      // fresh wood. Shade is the distance from the heart, and 0 is a smooth handle.
+        if (shade < 0.01) { float g = vnoise(float3(lp.x * 260, lp.y * 14, lp.z * 260)); s.albedo = float3(0.46, 0.31, 0.17) * (0.86 + 0.28 * g); s.gloss = 0.45; s.rough = 0.35; break; }
+        float warp = fbm(lp * 6, 3), ring = 0.5 + 0.5 * sin((shade + 0.05 * warp) * 70);
+        s.albedo = mix(float3(0.70, 0.50, 0.29), float3(0.50, 0.32, 0.165), ring * saturate(1.4 - dist / 12) * 0.8) * (0.90 + 0.2 * vnoise(lp * 90)); s.albedo = mix(s.albedo, float3(0.36, 0.20, 0.10), smoothstep(0.22, 0.05, shade) * 0.6);
+        s.albedo = mix(s.albedo, float3(0.12, 0.08, 0.055), smoothstep(0.92, 0.97, shade)); if (dist < 25) s.n = bump(lp, n, 60, 0.22 * saturate(2 - dist / 12), 2); break; }
+    case 8: if (shade > 0.9) { s.albedo = float3(0.56, 0.58, 0.60) * (0.85 + 0.25 * vnoise(lp * float3(500, 30, 90))); s.gloss = 3.0; s.rough = 0.16; break; } s.gloss = 0.8; s.albedo = float3(0.06, 0.055, 0.05); break;
     case 9: s.albedo = mix(float3(0.040, 0.125, 0.016), float3(0.195, 0.315, 0.040), shade) * (inst < 0 ? float3(1) : leafTint(inst)); s.translucent = 0.75; s.gloss = mix(0.0, 0.7, smoothstep(80.0, 25.0, dist)); s.rough = 0.28; break;
     case 10: s.albedo = mix(float3(0.045, 0.120, 0.016), float3(0.215, 0.285, 0.045), shade); s.translucent = 0.8; s.gloss = mix(0.0, 0.9, smoothstep(80.0, 25.0, dist)); s.rough = 0.20; break;
     case 11: s.albedo = mix(mix(float3(0.13, 0.20, 0.045), float3(0.42, 0.38, 0.15), shade), mix(float3(0.06, 0.15, 0.022), float3(0.20, 0.29, 0.06), shade), smoothstep(3.0, 4.4, p.y)); s.translucent = 0.6; break;
@@ -429,8 +452,8 @@ fragment void shadowCut(ShadowOut in [[stage_in]], texture2d_array<float> twigs 
 vertex ShadowOut shadowVertex(uint vid [[vertex_id]], uint iid [[instance_id]], constant float4x4 &M [[buffer(0)]], device const Vtx *V [[buffer(1)]],
                               device const Placed *P [[buffer(2)]], device const uint *ids [[buffer(3)]], constant float &time [[buffer(4)]]) {
     Vtx v = V[vid]; Placed p = P[idOf(ids[iid])]; float3 tw;
-    float3 w = turn(float3(v.p), p.angle) * p.scale + float3(p.pos);
-    return { M * float4(w + breeze(w, float3(v.p), v.aux, p, time, tw), 1), twigOf(v.aux) >= 0 ? twigUV(float3(v.n)) : 0, twigOf(v.aux) };
+    float3 w = stand(float3(v.p), p, p.tilt) + float3(p.pos);
+    return { M * float4(w + breeze(w, float3(v.p), v.aux, p, time, tw) * calm(p.tilt), 1), twigOf(v.aux) >= 0 ? twigUV(float3(v.n)) : 0, twigOf(v.aux) };
 }
 
 // ---------- flat stand-ins for distant trees ----------
@@ -673,6 +696,27 @@ fragment Pixel beastFragment(BeastOut in [[stage_in]], constant Frame &F [[buffe
     }
     float shut = underTrees(p, p.y > 14 ? 99 : 0, F, canopy), sh = shadowAt(p, n * 0.4, F, S, in.pos.xy);
     if (max(abs(p.x - F.eye.x), abs(p.z - F.eye.z)) > F.cascade.w * 0.9) sh = 1;
+    Pixel o; o.color = float4(haze(light(s, p, n, v, sh, 1 - 0.80 * shut, U, sky), p, F, sky), 1); o.motion = motionOf(in.cur, in.old, F); return o;
+}
+
+// ---------- the tool in your hand, and small loose pieces ----------
+vertex ObjOut heldVertex(uint vid [[vertex_id]], constant Frame &F [[buffer(0)]], device const Vtx *V [[buffer(1)]], constant float4x4 *M [[buffer(2)]]) {
+    Vtx v = V[vid]; ObjOut o; float4 p = float4(float3(v.p), 1); o.fade = 1; o.uv = 0; o.lp = p.xyz; o.aux = v.aux; o.shade = 0.5; o.base = -100; o.n = normalize((M[0] * float4(float3(v.n), 0)).xyz);
+    float4 w = M[0] * p; o.wp = w.xyz; o.pos = F.viewProj * w; o.cur = F.plainViewProj * w; o.old = F.prevViewProj * (M[1] * p); return o;
+}
+struct Bit { float4 at, old, turn, color; };           // at.w is the size, turn.xyz the axis and turn.w the angle, color.w how long it is
+struct BitOut { float4 pos [[position]]; float3 wp, n; float4 cur, old; float3 color [[flat]]; };
+vertex BitOut bitVertex(uint vid [[vertex_id]], uint iid [[instance_id]], constant Frame &F [[buffer(0)]], device const Bit *B [[buffer(1)]]) {
+    Bit b = B[iid]; float2 q = vid == 0 ? float2(-0.5, 0) : vid == 1 ? float2(-0.05, 0.5) : vid == 2 ? float2(-0.05, -0.5) : float2(0.5, 0);
+    float3 k = b.turn.xyz, u = normalize(cross(k, abs(k.y) > 0.9 ? float3(1, 0, 0) : float3(0, 1, 0))), v = cross(k, u); float c = cos(b.turn.w), s = sin(b.turn.w);
+    float3 x = u * c + v * s, y = normalize(v * c - u * s + k * 0.6), d = (x * q.x * b.color.w + y * q.y) * b.at.w;
+    BitOut o; o.wp = b.at.xyz + d; o.n = normalize(cross(x, y)); o.color = b.color.rgb; o.pos = F.viewProj * float4(o.wp, 1); o.cur = F.plainViewProj * float4(o.wp, 1); o.old = F.prevViewProj * float4(b.old.xyz + d, 1); return o;
+}
+fragment Pixel bitFragment(BitOut in [[stage_in]], constant Frame &F [[buffer(0)]], constant Uniforms &U [[buffer(1)]],
+                           texture2d<float> sky [[texture(4)]], depth2d_array<float> S [[texture(5)]], texture2d<float> canopy [[texture(6)]]) {
+    float3 p = in.wp, v = normalize(p - F.eye.xyz), n = in.n; if (dot(n, v) > 0) n = -n;
+    Surf s; s.n = n; s.emit = 0; s.translucent = 0.5; s.mat = 0; s.snowy = false; s.gloss = 0.2; s.rough = 0.4; s.albedo = in.color;
+    float shut = underTrees(p, 0, F, canopy), sh = shadowAt(p, n * 0.4, F, S, in.pos.xy);
     Pixel o; o.color = float4(haze(light(s, p, n, v, sh, 1 - 0.80 * shut, U, sky), p, F, sky), 1); o.motion = motionOf(in.cur, in.old, F); return o;
 }
 

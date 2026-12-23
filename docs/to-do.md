@@ -3,6 +3,27 @@
 Known problems and work that is not done yet, as of December 2026. The list is not
 in order of priority. The long-term order of work is in design.md.
 
+## Changing the island: next steps
+
+Trees, the tool bar, saving, the pause and the picture key work. These steps come next,
+in this order:
+
+1. When the axe or the fist strikes something that cannot be cut, such as the plane, a rock
+   or a stump, it bounces back. It needs its own sound.
+2. When there is nothing in reach, the swing goes all the way through the air, with a soft
+   rush of air. At present it stops in the air as if it hit something.
+3. The player pulls vines down by hand, and the pack counts them.
+4. The shovel digs holes and puts the sand back. It digs down only, with no tunnels, and
+   shows the place before it digs. Until then the shovel is dim in the tool bar.
+5. Wood and a piece of the plane make the axe. Until then the player has it from the start.
+
+Smaller things:
+
+- Birds must take off when a tree falls.
+- The player walks through logs on the ground.
+- The stumps of the larger trees have visible corners.
+- A tree that grows back must not grow through a building, once there are buildings.
+
 ## Known problems
 
 - Trees and vines still change a little when their detail changes, most visibly at the

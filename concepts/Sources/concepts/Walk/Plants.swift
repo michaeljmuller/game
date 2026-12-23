@@ -7,6 +7,7 @@ struct ObjectKind {
     var card = false            // a flat picture stands in beyond the last mesh
     var trunk: Float = 0        // radius that stops you, in metres at scale 1
     var solid = false           // stops you wherever its surface is
+    var spare = 0               // how many more can appear while the game runs
     var canopy: Float = 0       // radius of the shade it casts on the forest floor
 }
 

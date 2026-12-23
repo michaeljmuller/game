@@ -15,7 +15,7 @@ private struct FrameData {
     var patchBox = SIMD4<Float>(), farBox = SIMD4<Float>(), canopyBox = SIMD4<Float>()
 }
 private struct KindData { var lodEnd = SIMD4<Float>(repeating: 0); var firstSlot: UInt32 = 0, lods: UInt32 = 0; var radius: Float = 0, midY: Float = 0 }
-private struct PlacedData { var pos: MTLPackedFloat3, angle, scale, shade: Float; var kind: UInt32, pad: UInt32 = 0 }
+private struct PlacedData { var pos: MTLPackedFloat3, angle, scale, shade: Float; var kind: UInt32, tilt: UInt32 = 0, tilt0: UInt32 = 0, butt: UInt32 = 0; var fade: Float = 1 }
 private struct CullData {
     var plane: (SIMD4<Float>, SIMD4<Float>, SIMD4<Float>, SIMD4<Float>, SIMD4<Float>) = (.zero, .zero, .zero, .zero, .zero)
     var eye = SIMD4<Float>(); var count: UInt32 = 0, firstSlot: UInt32 = 0, minLod: UInt32 = 0; var reach: Float = 0
@@ -119,11 +119,12 @@ final class WalkRenderer {
             try rp("obj cut", "objVertex", "objFragment", g, cut: true); try rp("obj cut fading", "objVertex", "objFragment", g, fading: true, cut: true); try rp("shadow cut", "shadowVertex", "shadowCut", [], cut: true); try rp("bake cut", "bakeVertex", "bakeFragment", [.rgba8Unorm, .rgba8Unorm], cut: true)
             try rp("beast", "beastVertex", "beastFragment", g); try rp("beast shadow", "beastShadow", nil, [])
             try rp("person", "personVertex", "personFragment", g); try rp("person shadow", "personShadow", nil, [])
+            try rp("held", "heldVertex", "objFragment", g); try rp("bit", "bitVertex", "bitFragment", g)
             try rp("sky", "fullVertex", "skyFragment", g); try rp("sea", "seaVertex", "seaFragment", g, depth: false); try rp("shadow", "shadowVertex", nil, [])
             try rp("bake", "bakeVertex", "bakeFragment", [.rgba8Unorm, .rgba8Unorm]); try rp("finish", "fullVertex", "finishFragment", [.rgba16Float], depth: false)
             for n in ["cull", "contact", "applyContact", "shrink", "bakeSky"] { compute[n] = try d.makeComputePipelineState(function: lib.makeFunction(name: n)!) }
         } catch { fail("Shader error: \(error)") }
-        startPeople(); loadGround(); loadObjects(world); loadAnimals(); loadObstacles(world); loadPeople(); life = Life(ground: { [unowned self] in self.ground($0) }); bakeSky()
+        startPeople(); loadGround(); loadObjects(world); loadAnimals(); loadObstacles(world); loadPeople(); loadHeld(); life = Life(ground: { [unowned self] in self.ground($0) }); bakeSky()
     }
 
     private func texture(_ w: Int, _ h: Int, _ f: MTLPixelFormat, mips: Bool = false, layers: Int = 1, shared: Bool = false, target: Bool = false) -> MTLTexture {
@@ -217,7 +218,7 @@ final class WalkRenderer {
         quad.i = [0, 1, 2, 0, 2, 3]; meshes.append(quad)
         var refs: [(mesh: Int, capacity: Int, card: Bool)] = []
         for i in src.keys.sorted() {
-            let s = src[i]!; var k = KindData()
+            let s = src[i]!; var k = KindData(); if s.spare > 0 { counts[i, default: 0] += s.spare }
             for (j, e) in s.ends.enumerated() { k.lodEnd[j] = e }
             k.firstSlot = UInt32(refs.count); k.lods = UInt32(s.ends.count)
             var lo = V3(repeating: 1e9), hi = V3(repeating: -1e9); for v in s.lods[0].v { lo = min(lo, v.p); hi = max(hi, v.p) }
@@ -240,10 +241,13 @@ final class WalkRenderer {
         for _ in 0..<Self.views { for s in slots { slotBase.append(at); at += UInt32(s.capacity) } }
         idBuf = dev.makeBuffer(length: Int(at) * 4, options: .storageModePrivate)!
         argBufs = (0..<3).map { _ in dev.makeBuffer(length: slots.count * Self.views * 20)! }
-        let data = world.place.compactMap { p -> PlacedData? in
-            guard let k = kindOf[p.mesh] else { return nil }
+        placedAt = []; var n = 0
+        var data = world.place.compactMap { p -> PlacedData? in
+            guard let k = kindOf[p.mesh] else { placedAt.append(-1); return nil }; placedAt.append(n); n += 1
             return PlacedData(pos: MTLPackedFloat3Make(p.pos.x, p.pos.y, p.pos.z), angle: p.angle, scale: p.scale, shade: p.shade, kind: UInt32(k))
         }
+        // Room for things that appear while the game runs, such as stumps and logs
+        kindIndex = kindOf; spare = Array((data.count..<data.count + Self.spareRoom).reversed()); data += [PlacedData](repeating: PlacedData(pos: MTLPackedFloat3Make(0, -999, 0), angle: 0, scale: 0, shade: 0, kind: 0), count: Self.spareRoom)
         placedCount = data.count
         placed = dev.makeBuffer(bytes: data, length: data.count * MemoryLayout<PlacedData>.stride)!
         kindBuf = dev.makeBuffer(bytes: kinds, length: kinds.count * MemoryLayout<KindData>.stride)!
@@ -252,6 +256,51 @@ final class WalkRenderer {
         bakeCards(cardKinds.map { (kinds[$0.0], $0.1) }, stride: stride)
         bakeCanopy(world); bakeContact(world)
         print("  \(ni / 3 / 1000)k unique triangles, \(data.count) objects, \(slots.count) kinds and detail levels")
+    }
+
+    // MARK: Changing things while the game runs
+
+    /// One object that can change: where it stands, which way it leans (in radians, `toward` is an angle on the ground), where it is cut, and how solid it looks.
+    struct Thing { var mesh: Int, pos: V3, angle: Float = 0, scale: Float = 1, shade: Float = 0.5, tilt: Float = 0, toward: Float = 0, cut: V2 = .zero, fade: Float = 1 }
+    static let spareRoom = 4096
+    /// Where each object of the world is in the list on the graphics chip. -1 if it is not drawn.
+    private(set) var placedAt: [Int] = []; private var kindIndex: [Int: Int] = [:], spare: [Int] = []
+    func newPlace() -> Int? { spare.popLast() }
+    func giveBack(_ i: Int) { hide(i); spare.append(i) }
+    func hide(_ i: Int) { placed.contents().assumingMemoryBound(to: PlacedData.self)[i].scale = 0 }
+    /// `was` is the lean in the frame before, so that moving things stay sharp.
+    func show(_ i: Int, _ t: Thing, was: Float? = nil) {
+        func pack(_ a: Float) -> UInt32 { let turn = (t.toward / (2 * .pi) + 4).truncatingRemainder(dividingBy: 1), k = Int16(max(-32767, min(32767, a / .pi * 32767))); return k == 0 ? 0 : UInt32(UInt16(bitPattern: k)) << 16 | UInt32(turn * 65535) }
+        let butt = t.cut.x > 0 ? UInt32(Float16(t.cut.y).bitPattern) << 16 | UInt32(Float16(t.cut.x).bitPattern) : 0
+        placed.contents().assumingMemoryBound(to: PlacedData.self)[i] = PlacedData(pos: MTLPackedFloat3Make(t.pos.x, t.pos.y, t.pos.z), angle: t.angle, scale: t.scale, shade: t.shade, kind: UInt32(kindIndex[t.mesh]!), tilt: pack(t.tilt), tilt0: pack(was ?? t.tilt), butt: butt, fade: t.fade)
+    }
+    func scaleOf(_ i: Int) -> Float { placed.contents().assumingMemoryBound(to: PlacedData.self)[i].scale }
+    /// Far shadows are kept for many frames. Call this when something large changed.
+    func refreshShadows() { for c in 1..<4 { cascadeEye[c] = V3(9e9, 0, 0) } }
+
+    /// The tool in your hand: where the hand and the tool are now, and where they were in the frame before.
+    struct Held { var hand: M4, oldHand: M4, tool: M4, oldTool: M4, axe: Bool }
+    var held: Held?
+    struct Bit { var at = SIMD4<Float>(), old = SIMD4<Float>(), turn = SIMD4<Float>(0, 1, 0, 0), color = SIMD4<Float>() }
+    var bits: [Bit] = []
+    private var axeV: MTLBuffer!, axeI: MTLBuffer!, axeCount = 0, bitBufs: [MTLBuffer] = []
+    static let maxBits = 2000
+    private func loadHeld() {
+        let m = Hands.axe(); axeV = dev.makeBuffer(bytes: m.v, length: m.v.count * MemoryLayout<Vertex>.stride)!; axeI = dev.makeBuffer(bytes: m.i, length: m.i.count * 4)!; axeCount = m.i.count
+        bitBufs = (0..<3).map { _ in dev.makeBuffer(length: Self.maxBits * MemoryLayout<Bit>.stride)! }
+    }
+    private func drawHeld(_ e: MTLRenderCommandEncoder) {
+        if let h = held {
+            // Nearest part of the depth range, so that leaves and trunks never cut through the hand
+            e.setViewport(MTLViewport(originX: 0, originY: 0, width: Double(w), height: Double(self.h), znear: 0.7, zfar: 1)); defer { e.setViewport(MTLViewport(originX: 0, originY: 0, width: Double(w), height: Double(self.h), znear: 0, zfar: 1)) }
+            let p = (personBufs[frameNo % 3].contents() + 15 * Self.personStride).assumingMemoryBound(to: M4.self), n = Bone.allCases.count; for b in 0..<n { p[b] = h.hand; p[b + n] = prevPlain == nil ? h.hand : h.oldHand }; p[n * 2] = M4(0)
+            let m = personMesh[3]; e.setRenderPipelineState(render["person"]!); e.setVertexBuffer(personV, offset: 0, index: 1); e.setVertexBuffer(personBufs[frameNo % 3], offset: 15 * Self.personStride, index: 2)
+            e.drawIndexedPrimitives(type: .triangle, indexCount: m.count, indexType: .uint32, indexBuffer: personI, indexBufferOffset: m.start * 4, instanceCount: 1, baseVertex: m.base, baseInstance: 0)
+            if h.axe { var t = [h.tool, prevPlain == nil ? h.tool : h.oldTool]; e.setRenderPipelineState(render["held"]!); e.setVertexBuffer(axeV, offset: 0, index: 1); e.setVertexBytes(&t, length: 128, index: 2); e.drawIndexedPrimitives(type: .triangle, indexCount: axeCount, indexType: .uint32, indexBuffer: axeI, indexBufferOffset: 0) }
+        }
+        let n = min(bits.count, Self.maxBits); if n == 0 { return }
+        bits.withUnsafeBytes { bitBufs[frameNo % 3].contents().copyMemory(from: $0.baseAddress!, byteCount: n * MemoryLayout<Bit>.stride) }
+        e.setRenderPipelineState(render["bit"]!); e.setVertexBuffer(bitBufs[frameNo % 3], offset: 0, index: 1); e.drawPrimitives(type: .triangleStrip, vertexStart: 0, vertexCount: 4, instanceCount: n)
     }
 
     /// Photographs each sort of leafy twig, for the trees and shrubs to wear.
@@ -321,18 +370,25 @@ final class WalkRenderer {
     }
     private let canopyMin = V2(-520, -1030), canopySize: Float = 1100
     private func bakeCanopy(_ world: BeachWorld) {
-        let N = 1024; var c = [Float](repeating: 0, count: N * N)
-        let k = Float(N) / canopySize
-        for p in world.place { guard let shade = world.kinds[p.mesh]?.canopy, shade > 0 else { continue }
-            let q = (V2(p.pos.x, p.pos.z) - canopyMin) * k, r = shade * p.scale * k
-            if q.x < -r || q.y < -r || q.x > Float(N) + r || q.y > Float(N) + r { continue }
-            for y in max(0, Int(q.y - r))..<max(0, min(N, Int(q.y + r) + 1)) { for x in max(0, Int(q.x - r))..<max(0, min(N, Int(q.x + r) + 1)) {
-                let d = length(V2(Float(x), Float(y)) - q) / r; if d < 1 { c[y * N + x] += (1 - d * d) * 0.75 }
-            } }
-        }
-        let b = c.map { UInt8(255 * (1 - expf(-$0 * 1.3))) }; shadeMap = b
+        let N = 1024; shadeSum = [Float](repeating: 0, count: N * N)
+        for p in world.place { if let shade = world.kinds[p.mesh]?.canopy, shade > 0 { _ = addShade(V2(p.pos.x, p.pos.z), shade * p.scale, 1) } }
+        shadeMap = shadeSum.map { UInt8(255 * (1 - expf(-$0 * 1.3))) }
         canopy = texture(N, N, .r8Unorm, shared: true)
-        canopy.replace(region: MTLRegionMake2D(0, 0, N, N), mipmapLevel: 0, withBytes: b, bytesPerRow: N)
+        canopy.replace(region: MTLRegionMake2D(0, 0, N, N), mipmapLevel: 0, withBytes: shadeMap, bytesPerRow: N)
+    }
+    /// Adds or removes the shade of one tree. The forest floor gets lighter where a tree is gone.
+    func changeShade(_ at: V2, radius: Float, grows: Bool) {
+        guard let b = addShade(at, radius, grows ? 1 : -1) else { return }; let N = 1024, w = b.x1 - b.x0, h = b.y1 - b.y0; var part = [UInt8](repeating: 0, count: w * h)
+        for y in 0..<h { for x in 0..<w { let k = (y + b.y0) * N + x + b.x0, s = UInt8(255 * (1 - expf(-max(0, shadeSum[k]) * 1.3))); shadeMap[k] = s; part[y * w + x] = s } }
+        canopy.replace(region: MTLRegionMake2D(b.x0, b.y0, w, h), mipmapLevel: 0, withBytes: part, bytesPerRow: w)
+    }
+    private var shadeSum: [Float] = []
+    private func addShade(_ at: V2, _ radius: Float, _ sign: Float) -> (x0: Int, x1: Int, y0: Int, y1: Int)? {
+        let N = 1024, k = Float(N) / canopySize
+        let q = (at - canopyMin) * k, r = radius * k; if q.x < -r || q.y < -r || q.x > Float(N) + r || q.y > Float(N) + r { return nil }
+        let x0 = max(0, Int(q.x - r)), x1 = min(N, Int(q.x + r) + 1), y0 = max(0, Int(q.y - r)), y1 = min(N, Int(q.y + r) + 1); if x0 >= x1 || y0 >= y1 { return nil }
+        for y in y0..<y1 { for x in x0..<x1 { let d = length(V2(Float(x), Float(y)) - q) / r; if d < 1 { shadeSum[y * N + x] += (1 - d * d) * 0.75 * sign } } }
+        return (x0, x1, y0, y1)
     }
 
     /// How much light the ground loses to whatever stands on it. Without this, things in the shade look pasted on.
@@ -400,19 +456,19 @@ final class WalkRenderer {
     private func startPeople() { for k in 0..<3 { DispatchQueue.global(qos: .userInitiated).async(group: personWork) { [self] in let s = PersonShape.make(rough: [1, 2.2, 4][k]); objc_sync_enter(self); personShapes[k] = s; objc_sync_exit(self) } } }
     private func loadPeople() {
         var shapes = [PersonShape.Shape](repeating: .init(), count: 3)
-        personWork.wait(); shapes = personShapes; personShapes = []
+        personWork.wait(); shapes = personShapes + [Hands.fist()]; personShapes = []
         var v: [PersonVertex] = [], i: [UInt32] = []
         for s in shapes { personMesh.append((i.count, s.i.count, v.count)); i += s.i; v += s.v.map { PersonVertex(p: MTLPackedFloat3Make($0.p.x, $0.p.y, $0.p.z), n: MTLPackedFloat3Make($0.n.x, $0.n.y, $0.n.z), aux: $0.aux, bones: SIMD4($0.bones.0, $0.bones.1, UInt8($0.weight * 255), UInt8($0.open * 255))) } }
         personV = dev.makeBuffer(bytes: v, length: v.count * MemoryLayout<PersonVertex>.stride)!; personI = dev.makeBuffer(bytes: i, length: i.count * 4)!; personBufs = (0..<3).map { _ in dev.makeBuffer(length: 16 * Self.personStride)! }
-        if args.first == "walk" { print("  a person of \(shapes.map { $0.i.count / 3000 }) thousand triangles") }
+        if args.first == "walk" { print("  a person of \(shapes.prefix(3).map { $0.i.count / 3000 }) thousand triangles") }
     }
     private func placePeople() {
         let p = personBufs[frameNo % 3].contents()
-        for (k, q) in people.prefix(16).enumerated() { let m = (p + k * Self.personStride).assumingMemoryBound(to: M4.self); for b in q.bones.indices { m[b] = q.bones[b]; m[b + q.bones.count] = prevPlain == nil ? q.bones[b] : q.oldBones[b] }; m[q.bones.count * 2] = M4(SIMD4(q.gaze.x, q.gaze.y, q.blink, 0), .zero, .zero, .zero) }
+        for (k, q) in people.prefix(15).enumerated() { let m = (p + k * Self.personStride).assumingMemoryBound(to: M4.self); for b in q.bones.indices { m[b] = q.bones[b]; m[b + q.bones.count] = prevPlain == nil ? q.bones[b] : q.oldBones[b] }; m[q.bones.count * 2] = M4(SIMD4(q.gaze.x, q.gaze.y, q.blink, 0), .zero, .zero, .zero) }
     }
     private func drawPeople(_ e: MTLRenderCommandEncoder, _ eye: V3, shadow: Bool) {
         e.setVertexBuffer(personV, offset: 0, index: 1)
-        for (k, q) in people.prefix(16).enumerated() {
+        for (k, q) in people.prefix(15).enumerated() {
             let d = length(V3(q.pos.x, eye.y, q.pos.y) - eye); if d > 350 { continue }
             let m = personMesh[min(2, (d < 7 ? 0 : d < 22 ? 1 : 2) + (shadow && d > 3 ? 1 : 0))]; e.setVertexBuffer(personBufs[frameNo % 3], offset: k * Self.personStride, index: 2)
             e.drawIndexedPrimitives(type: .triangle, indexCount: m.count, indexType: .uint32, indexBuffer: personI, indexBufferOffset: m.start * 4, instanceCount: 1, baseVertex: m.base, baseInstance: 0)
@@ -543,7 +599,7 @@ final class WalkRenderer {
             for (s, q) in slots.enumerated() where q.card == card && (card || q.cut == cut) { e.drawIndexedPrimitives(type: .triangle, indexType: .uint32, indexBuffer: ib, indexBufferOffset: 0, indirectBuffer: args, indirectBufferOffset: ((fading ? 5 * S : 0) + s) * 20) }
         }
         e.setRenderPipelineState(render["beast"]!); drawAnimals(e)
-        e.setRenderPipelineState(render["person"]!); drawPeople(e, cam.eye, shadow: false)
+        e.setRenderPipelineState(render["person"]!); drawPeople(e, cam.eye, shadow: false); drawHeld(e)
         e.setRenderPipelineState(render["ground"]!); e.setFragmentTexture(course, index: 9); e.setFragmentTexture(contact, index: 10); e.setVertexBuffer(grid, offset: 0, index: 1); e.setVertexTexture(nearH, index: 0); e.setVertexTexture(farH, index: 1); e.setFragmentTexture(nearN, index: 2); e.setFragmentTexture(farN, index: 3)
         if !off.contains("ground") { e.drawIndexedPrimitives(type: .triangle, indexCount: gridCount, indexType: .uint32, indexBuffer: gridIdx, indexBufferOffset: 0, instanceCount: 1, baseVertex: 0, baseInstance: 0)
         e.drawIndexedPrimitives(type: .triangle, indexCount: ringCount, indexType: .uint32, indexBuffer: ringIdx, indexBufferOffset: 0, instanceCount: 9, baseVertex: 0, baseInstance: 1) }
@@ -604,6 +660,8 @@ final class WalkRenderer {
     func target(_ W: Int, _ H: Int) -> MTLTexture {
         let d = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .rgba16Float, width: W, height: H, mipmapped: false); d.usage = [.renderTarget, .shaderRead]; d.storageMode = .shared; return dev.makeTexture(descriptor: d)!
     }
+    /// The colors of a picture, for sharing. Take them before the next frame, and make the file later.
+    func pixels(_ t: MTLTexture) -> [Float16] { var a = [Float16](repeating: 0, count: t.width * t.height * 4); t.getBytes(&a, bytesPerRow: t.width * 8, from: MTLRegionMake2D(0, 0, t.width, t.height), mipmapLevel: 0); return a }
     func save(_ t: MTLTexture, _ url: URL) {
         var a = [Float16](repeating: 0, count: t.width * t.height * 4); t.getBytes(&a, bytesPerRow: t.width * 8, from: MTLRegionMake2D(0, 0, t.width, t.height), mipmapLevel: 0)
         Renderer.writePNG(a.map { Float($0) }, t.width, t.height, url)

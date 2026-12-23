@@ -484,6 +484,7 @@ enum Jungle {
             let wood = field(p, 36, 40), sun = max(smooth(0.08, 0.25, wood), smooth(4, 0, Beach.open(p)))
             if g.next() < 0.10 + 0.75 * sun * smooth(-0.3, 0.3, field(p, 2.6, 75)), Beach.trail(p) > 1.35, side(p) > 0.75, stream(p).d > 1.05 { world.place.append(Placement(mesh: tufts + min(2, Int(g.next() * 3)), pos: V3(p.x, land.ground(p), p.y), angle: g.next() * 6.28, scale: g.range(0.6, 1.3), shade: g.next())) }
         }
+        Timber.prepare(&world)
         print("  \(world.place.count) objects of \(world.kinds.count) sorts, \(giants.count) giant trees")
         return world
     }

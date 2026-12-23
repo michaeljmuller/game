@@ -12,7 +12,7 @@ final class Ambience {
     private var birds = [Bird](repeating: Bird(), count: 4)
     private var engine: AVAudioEngine?
     /// The M key changes this. It is saved, so the next start is silent too.
-    var muted = UserDefaults.standard.bool(forKey: "muted") { didSet { UserDefaults.standard.set(muted, forKey: "muted"); engine?.mainMixerNode.outputVolume = muted ? 0 : 0.8 } }
+    var muted = UserDefaults.standard.bool(forKey: "muted") { didSet { UserDefaults.standard.set(muted, forKey: "muted"); engine?.mainMixerNode.outputVolume = muted || paused ? 0 : 0.8 } }
 
     /// How near are the water and the trees? Call a few times a second.
     func listen(at p: V2, ground: (V2) -> Float) {
@@ -22,12 +22,31 @@ final class Ambience {
         // The stream murmurs, and the spring that feeds it is louder.
         let flow = 0.55 * expf(-max(0, Jungle.stream(p).d) / 7) * smooth(4, 14, near) + 1.0 * expf(-length(p - Jungle.atSpring(3, 0)) / 11); brook += (min(1, flow) - brook) * 0.2
     }
+    enum Sound: Int { case punch, chop, creak, crash, take }
+    private struct Voice { var kind = Sound.take, age: Float = 9, gain: Float = 0, low: Float = 0, soft: Float = 0, pulse: Float = 0 }
+    private var voices = [Voice](repeating: Voice(), count: 8), asked = [Voice](repeating: Voice(), count: 16), askWanted = 0, askDone = 0
+    func play(_ s: Sound, away: Float) { asked[askWanted % 16] = Voice(kind: s, age: 0, gain: 1 / (1 + away / 9)); askWanted += 1 }
+    /// Silence while the game is paused.
+    var paused = false { didSet { engine?.mainMixerNode.outputVolume = muted || paused ? 0 : 0.8 } }
+    private func speak(_ v: inout Voice, _ a: Float, _ dt: Float) -> Float {
+        let t = v.age, w = t * 6.2832; v.age += dt
+        switch v.kind {
+        case .punch: v.low += (a - v.low) * 0.09; return (0.42 * sinf(w * (88 + 60 * expf(-t * 60))) * expf(-t * 26) + 1.1 * v.low * expf(-t * 45)) * v.gain
+        case .chop: v.low += (a - v.low) * 0.35; return (0.20 * sinf(w * 415) * expf(-t * 34) + 0.13 * sinf(w * 655) * expf(-t * 46) + 0.07 * sinf(w * 1180) * expf(-t * 75) + 0.30 * sinf(w * 120) * expf(-t * 28) + 0.5 * v.low * expf(-t * 110)) * v.gain
+        case .creak:       // the last fibers tear, faster and faster
+            if t > 2.6 { return 0 }; v.pulse += dt; if v.pulse > 1 / (9 + 34 * t * t / 3) * (0.7 + 0.6 * rnd()) && v.soft <= 0 { v.pulse = 0; v.soft = 0.004 }; v.soft -= dt
+            v.low += (a - v.low) * 0.25; return (sinf(v.pulse * 6.2832 * (330 + 90 * t)) * 0.20 + v.low * 0.25) * expf(-v.pulse * 150) * smooth(0, 0.3, t) * smooth(2.6, 2.1, t) * v.gain
+        case .crash: v.low += (a - v.low) * 0.05; v.soft += (a - v.soft) * 0.45; return (0.55 * sinf(w * (44 + 30 * expf(-t * 12))) * expf(-t * 6) + 2.2 * v.low * expf(-t * 4.5) + 0.20 * (v.soft - v.low) * expf(-t * 1.9)) * smooth(0, 0.02, t) * v.gain
+        case .take: let u = t > 0.09 ? t - 0.09 : t, f: Float = t > 0.09 ? 470 : 340; return (0.13 * sinf(u * 6.2832 * f) * expf(-u * 48) + 0.06 * sinf(u * 6.2832 * f * 1.63) * expf(-u * 70)) * v.gain
+        }
+    }
     func step(wet: Bool) { stepWet = wet; stepWanted += 1 }
     private func rnd() -> Float { seed ^= seed << 13; seed ^= seed >> 17; seed ^= seed << 5; return Float(seed) / Float(UInt32.max) }
 
     func fill(_ L: UnsafeMutablePointer<Float>, _ R: UnsafeMutablePointer<Float>, _ n: Int) {
         let dt: Float = 1 / 48_000
         if stepDone != stepWanted { stepDone = stepWanted; stepEnv = 1 }
+        while askDone != askWanted { let k = voices.indices.max { voices[$0].age < voices[$1].age }!; voices[k] = asked[askDone % 16]; askDone += 1 }
         for i in 0..<n {
             t += dt; if t > 6283.185 { t -= 6283.185 }
             let a = rnd() * 2 - 1, b = rnd() * 2 - 1
@@ -65,6 +84,7 @@ final class Ambience {
                 }
             }
             if stepEnv > 0.001 { stepEnv *= stepWet ? 0.99982 : 0.9996; stepLow += (a - stepLow) * (stepWet ? 0.22 : 0.10); let s = stepLow * stepEnv * (stepWet ? 0.16 : 0.12); l += s; r += s }
+            for k in voices.indices where voices[k].age < 4 { let s = speak(&voices[k], a, dt); l += s; r += s }
             L[i] = tanhf(l * 1.5); R[i] = tanhf(r * 1.5)
         }
     }

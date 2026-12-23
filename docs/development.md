@@ -23,10 +23,20 @@ terrain. The game saves the terrain in `concepts/out/cache` for later starts.
     Space           jump
     F               full screen
     M               sound on or off (the game remembers the choice)
-    1  2  3         sharpness: 50%, 67% or 100% of full resolution
+    1  2  3         hands, axe, shovel (the shovel does nothing yet)
+    Mouse button    strike a tree. Hold it to strike again and again
+    E               pick up a log
+    P               pause, and continue
+    C               save a picture on the Desktop and copy it to the clipboard
+    -  =            sharpness: 50%, 67% or 100% of full resolution
     Esc             release the mouse
 
 To close the game, press Esc, then close the window.
+
+The game saves changes to the island in
+`~/Library/Application Support/Island game/island.json`. To start with an untouched island,
+add `--new`. The old island stays in the same folder, under another name. Scripted runs
+never read or change the saved island.
 
 On a laptop's own display, the window opens at 67% of the width and height of the
 screen. On a separate display, it opens at 90%. To choose another size, add
@@ -56,6 +66,13 @@ to start:
 
 The other important files are:
 
+- `../rules` is a separate package with the rules: how many blows a tree takes, what it
+  leaves behind, when it grows back, and what is saved. It uses nothing from Apple, so that a
+  Linux server can run it later. To test it, run `swift test` in that folder.
+- `Walk/Woods.swift` shows what the rules decide: trees that shudder, fall and break.
+- `Walk/Timber.swift` makes the stumps and logs from the shapes of the trees.
+- `Walk/Hands.swift` holds the shape and the movement of the hand and the axe.
+- `Walk/ToolBar.swift` draws the tool bar.
 - `Walk/WalkRenderer.swift` draws each frame.
 - `Walk/WalkWindow.swift` opens the window and reads the keyboard and mouse.
 - `Walk/SlowFrames.swift` records slow frames and finds the reason for them.
@@ -80,6 +97,9 @@ Run each command from the `concepts` folder, after
 
 - `walk check` tests walking, collisions, animals, people and plant detail, and makes sure that
   no stone, log or rock floats.
+- `walk wood` saves pictures of the hand, the axe, a falling tree and its logs.
+- `walk play` opens the window and plays by itself for less than 30 seconds. It cuts a tree,
+  takes a log, saves a picture and pauses. Do not touch the mouse. Every line must say `ok`.
 - `walk approach` measures how much the picture jumps when detail appears.
 - `walk shots` saves a picture from each test view. Names after the command limit
   it to some views, such as `walk shots start sea mounds`.
