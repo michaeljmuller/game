@@ -738,8 +738,8 @@ fragment Pixel personFragment(PersonOut in [[stage_in]], constant Frame &F [[buf
     case 1: {
         float weave = sin(l.y * 2600) * sin((l.x + l.z * side) * 2600), slub = vnoise(float3(l.x * 60, l.y * 900, l.z * 60));
         s.albedo = float3(0.30, 0.47, 0.62) * (0.96 + 0.05 * vnoise(l * 12) + 0.05 * yarn * weave + 0.06 * fine * slub); s.gloss = 0.15; s.rough = 0.75; s.translucent = 0;
-        float front = step(0.02, l.x), seam = 0;
-        if (l.y < 1.445) { seam = max(seam, smoothstep(0.0011, 0.0004, abs(abs(l.z) - 0.0165)) * front); hollow *= 1 - 0.45 * smoothstep(0.0022, 0.0004, abs(l.z - 0.0190)) * front; }
+        float front = step(0.02, l.x), seam = 0, gap = 0.25 * max(0.0, l.y - 1.250);      // the open shirt, as in PersonShape
+        if (l.y < 1.445) { seam = max(seam, smoothstep(0.0011, 0.0004, abs(abs(l.z) - 0.0165 - gap)) * front); hollow *= 1 - 0.45 * smoothstep(0.0022, 0.0004, abs(l.z - 0.0190 - gap)) * front; }
         float2 q = float2(l.z + 0.092, l.y - 1.315); float2 a = abs(q) - float2(0.052, 0.060); float pocket = max(a.x, a.y + 0.35 * max(0.0, abs(q.x) - 0.02) * step(q.y, 0.0));
         seam = max(seam, front * step(0.06, l.x) * smoothstep(0.0013, 0.0004, abs(pocket))); hollow *= 1 - 0.30 * front * step(0.06, l.x) * smoothstep(0.0025, 0.0, abs(pocket - 0.0012)) * step(-0.05, q.y);
         float t = dot(float3(l.x, l.y, abs(l.z)) - float3(-0.008, 1.450, 0.178), normalize(float3(-0.014, -0.300, 0.054)));
