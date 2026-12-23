@@ -10,7 +10,8 @@ struct Heavens {
     var cloudSun = SIMD4<Float>(), cloudMoon = SIMD4<Float>(), disc = SIMD4<Float>()
     var axis = SIMD4<Float>()        // the sky turns around this. w is how far it has turned
     var pick = SIMD4<Float>()        // which two baked cloud lights to blend, for the sun and for the moon
-    var night = SIMD4<Float>()       // x: 0 by day and 1 at night, y: stars, z: how far the sky turned since the last frame
+    var night = SIMD4<Float>()       // x: 0 by day and 1 at night, y: stars, z: how far the sky turned since the last frame, w: 1 without moonlight
+    var station = SIMD4<Float>(), stationOld = SIMD4<Float>()        // w is 0 when it is not in the sky
 
     /// Light on the land from the sun or the moon, whichever is up.
     struct Light { var dir: V3, color: V3, exposure: Float, level: V3 }
@@ -40,22 +41,31 @@ struct Heavens {
         return V2(Float(k), max(0, min(1, (a - baked[k]) / (baked[k + 1] - baked[k]))))
     }
 
-    static func at(_ hour: Float, before: Float) -> (Heavens, Light) {
-        let a = (hour - 6) / 12 * .pi, sun = onPath(a), moon = -sun, s = sun.y, c = row(s); var h = Heavens()
-        // The small moon is ahead of the large one, on its own path, so it is never full.
-        let b = a - 1.9, small = normalize(east * cosf(b) + normalize(V3(0, 0.80, -0.55)) * sinf(b))
-        let full = smooth(0.02, 0.24, moon.y), silver = V3(0.16, 0.22, 0.34) * full
-        h.sun = v4(sun); h.moon = v4(moon); h.small = v4(small); h.zenith = v4(c.zenith); h.horizon = v4(c.horizon); h.west = v4(c.west); h.glow = v4(c.glow)
+    /// The path of the station: up from one side of the horizon, high over the island, and down on the other side.
+    private static func station(_ s: (along: Float, path: UInt32)) -> V3 {
+        let way = Float(s.path % 628) / 100, lean = 0.25 + 0.5 * Float(s.path / 700 % 100) / 100, from = V3(cosf(way), 0, sinf(way)), side = V3(-from.z, 0, from.x) * (s.path % 2 == 0 ? 1 : -1), top = normalize(V3(0, 1, 0) + side * lean)
+        return from * cosf(s.along * .pi) + top * sinf(s.along * .pi)
+    }
+    /// The large moon passes a little beside the sun, so they never meet high in the sky.
+    private static let moonTop = normalize(V3(0, 0.62, 0.42) + V3(0, 0.10, -0.10))
+
+    /// `moonAge` is 0 for a new moon and 0.5 for a full one.
+    static func at(_ hour: Float, before: Float, moonAge: Float = 0.5, smallAge: Float = 0.3, station: (along: Float, path: UInt32)? = nil, stationBefore: V3? = nil) -> (Heavens, Light) {
+        let a = (hour - 6) / 12 * .pi, sun = onPath(a), way = a - 2 * .pi * moonAge, moon = east * cosf(way) + moonTop * sinf(way), s = sun.y, c = row(s); var h = Heavens()
+        let b = a - 2 * .pi * smallAge, small = normalize(east * cosf(b) + normalize(V3(0, 0.80, -0.55)) * sinf(b))
+        let full = smooth(0.02, 0.24, moon.y), shine = powf((1 - cosf(2 * .pi * moonAge)) / 2, 1.4), glow = full * shine, silver = V3(0.16, 0.22, 0.34) * glow * smooth(0, -0.14, s), black = smooth(-0.10, -0.26, s) * (1 - min(1, glow * 1.6)), dim = 1 - 0.42 * black
+        h.sun = v4(sun); h.moon = v4(moon); h.small = v4(small); h.zenith = v4(c.zenith * dim); h.horizon = v4(c.horizon * dim); h.west = v4(c.west * dim); h.glow = v4(c.glow)
         h.cloudSun = v4(c.cloud); h.cloudMoon = v4(silver * 0.62); h.disc = v4(simd_max(c.key, V3(1.2, 0.42, 0.13)) * 26 * smooth(-0.03, 0.0, s)); h.axis = v4(cross(east, top), a)
         func turned(_ x: Float) -> Float { let r = x.truncatingRemainder(dividingBy: 2 * .pi); return r < 0 ? r + 2 * .pi : r }
-        let up = turned(a) > 1.5 * .pi ? 0 : min(turned(a), .pi), other = turned(a + .pi) > 1.5 * .pi ? 0 : min(turned(a + .pi), .pi), p = place(up), q = place(other)
+        let up = turned(a) > 1.5 * .pi ? 0 : min(turned(a), .pi), other = turned(way) > 1.5 * .pi ? 0 : min(turned(way), .pi), p = place(up), q = place(other)
         h.pick = SIMD4(p.x, p.y, q.x, q.y); var step = hour - before; if abs(step) > 12 { step -= step > 0 ? 24 : -24 }
-        h.night = SIMD4(smooth(-0.02, -0.22, s), smooth(-0.06, -0.22, s), abs(step) < 0.2 ? step / 12 * .pi : 0, 0)
+        h.night = SIMD4(smooth(-0.02, -0.22, s), smooth(-0.06, -0.22, s), abs(step) < 0.2 ? step / 12 * .pi : 0, black)
+        if let station { let p = Self.station(station); h.station = v4(p, smooth(0, 0.10, p.y)); h.stationOld = v4(stationBefore ?? p) }
         // Light that comes in almost flat would throw endless shadows, so it stays a little above the horizon.
         var dir = s > 0 ? sun : moon; dir.y = max(dir.y, 0.075); dir = normalize(dir)
         let color = s > 0 ? c.key : silver
         func total(_ k: V3, _ y: Float, _ z: V3, _ w: V3) -> V3 { k * y + (z + w) * 0.6 }
         let r = rows.last!, whole = total(r.key, 0.597, r.zenith, r.horizon)
-        return (h, Light(dir: dir, color: color, exposure: c.exposure, level: total(color, dir.y, c.zenith, c.horizon) / whole))
+        return (h, Light(dir: dir, color: color, exposure: c.exposure * (1 + 0.25 * black), level: total(color, dir.y, c.zenith, c.horizon) / whole))
     }
 }

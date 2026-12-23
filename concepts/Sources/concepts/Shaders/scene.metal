@@ -110,7 +110,7 @@ static float galaxyBand(float3 d, thread float &along) {
     float w = 0.085 + 0.075 * exp(-along * along * 9);
     return exp(-lat * lat / (w * w));
 }
-static float3 milkyWay(float3 d) {
+static float3 galaxy(float3 d) {
     float along, b = galaxyBand(d, along);
     float3 pole = normalize(galaxyPole - galaxyCore * dot(galaxyPole, galaxyCore) / dot(galaxyCore, galaxyCore));
     // Coordinates that run along the band, so dust stretches into filaments.
@@ -127,8 +127,9 @@ static float3 milkyWay(float3 d) {
     col *= mix(float3(1), float3(0.16, 0.085, 0.070), dust * 0.92);
     float pink = smoothstep(0.26, 0.55, fbm(d * 26 + 50, 5)) * around;
     col += float3(1.0, 0.13, 0.36) * pink * 0.55;
-    return max(col, 0.0) * 0.105 * smoothstep(0.0, 0.16, d.y);
+    return max(col, 0.0) * 0.105;
 }
+static float3 milkyWay(float3 d) { return galaxy(d) * smoothstep(0.0, 0.16, d.y); }
 
 kernel void bakeSky(texture2d<float, access::write> out [[texture(0)]], constant Uniforms &U [[buffer(0)]], uint2 g [[thread_position_in_grid]]) {
     g.y += U.sampleBase;                                        // baked in strips, to keep each GPU job short

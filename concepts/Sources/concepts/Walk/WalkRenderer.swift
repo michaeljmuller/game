@@ -124,7 +124,7 @@ final class WalkRenderer {
             try rp("held", "heldVertex", "objFragment", g); try rp("bit", "bitVertex", "bitFragment", g)
             try rp("sky", "fullVertex", "skyFragment", g); try rp("sea", "seaVertex", "seaFragment", g, depth: false); try rp("shadow", "shadowVertex", nil, [])
             try rp("bake", "bakeVertex", "bakeFragment", [.rgba8Unorm, .rgba8Unorm]); try rp("finish", "fullVertex", "finishFragment", [.rgba16Float], depth: false)
-            for n in ["cull", "contact", "applyContact", "shrink", "bakeClouds", "smallSky"] { compute[n] = try d.makeComputePipelineState(function: lib.makeFunction(name: n)!) }
+            for n in ["cull", "contact", "applyContact", "shrink", "bakeClouds", "bakeGalaxy", "smallSky"] { compute[n] = try d.makeComputePipelineState(function: lib.makeFunction(name: n)!) }
         } catch { fail("Shader error: \(error)") }
         startPeople(); loadGround(); loadObjects(world); loadAnimals(); loadObstacles(world); loadPeople(); loadHeld(); life = Life(ground: { [unowned self] in self.ground($0) }); bakeClouds()
     }
@@ -423,6 +423,9 @@ final class WalkRenderer {
     /// The time of day, from 0 to 24. The sun, the moons, the sky and the shadows follow it.
     var hour: Float = 14.93
     var night: Float { heavens.night.x }
+    /// The age of each moon: 0 is new and 0.5 is full. And the old station, while it is in the sky.
+    var moonAge: Float = 0.5, smallAge: Float = 0.3, station: (along: Float, path: UInt32)?
+    private var stationWas: V3?, galaxy: MTLTexture!
     private var cloudSource = "", skyAt: Float = -1, lastHour: Float = 14.93, clouds: MTLTexture!, heavens = Heavens()
     private func bakeClouds() {
         look.day = 1; look.contrast = 0.22; look.bloom = 0.05; look.peak = 1; setHour(); cascadeEye = cascadeEye.map { _ in V3(9e9, 0, 0) }
@@ -446,11 +449,12 @@ final class WalkRenderer {
         copy(true); for old in (try? FileManager.default.contentsOfDirectory(at: dir, includingPropertiesForKeys: nil)) ?? [] where old.lastPathComponent.hasPrefix("clouds-") { try? FileManager.default.removeItem(at: old) }
         try? Data(bytesNoCopy: kept.contents(), count: size, deallocator: .none).write(to: file, options: .atomic)
         }
+        galaxy = texture(4096, 2048, .rg11b10Float); now { cb in let e = cb.makeComputeCommandEncoder()!; e.setComputePipelineState(compute["bakeGalaxy"]!); e.setTexture(galaxy, index: 0); e.dispatchThreads(MTLSize(width: 4096, height: 2048, depth: 1), threadsPerThreadgroup: MTLSize(width: 8, height: 8, depth: 1)); e.endEncoding() }
         mipmap([clouds]); shadowMap = texture(shadowSize, shadowSize, .depth32Float, layers: 4)
     }
     /// True if the light moved since the last frame.
     @discardableResult private func setHour() -> Bool {
-        let (h, l) = Heavens.at(hour, before: lastHour); heavens = h; look.keyDir = v4(l.dir); look.keyColor = v4(l.color); look.exposure = 0.66 * l.exposure; look.lampColor = v4(l.level); look.milky = h.night.x
+        let (h, l) = Heavens.at(hour, before: lastHour, moonAge: moonAge, smallAge: smallAge, station: station, stationBefore: stationWas); heavens = h; stationWas = station == nil ? nil : V3(h.station.x, h.station.y, h.station.z); look.keyDir = v4(l.dir); look.keyColor = v4(l.color); look.exposure = 0.66 * l.exposure; look.lampColor = v4(l.level); look.milky = h.night.x
         let moved = hour != lastHour; if min(abs(hour - lastHour), 24 - abs(hour - lastHour)) > 0.2 { refreshShadows() }; lastHour = hour; return moved
     }
 
@@ -630,7 +634,7 @@ final class WalkRenderer {
         e.setRenderPipelineState(render["ground"]!); e.setFragmentTexture(course, index: 9); e.setFragmentTexture(contact, index: 10); e.setVertexBuffer(grid, offset: 0, index: 1); e.setVertexTexture(nearH, index: 0); e.setVertexTexture(farH, index: 1); e.setFragmentTexture(nearN, index: 2); e.setFragmentTexture(farN, index: 3)
         if !off.contains("ground") { e.drawIndexedPrimitives(type: .triangle, indexCount: gridCount, indexType: .uint32, indexBuffer: gridIdx, indexBufferOffset: 0, instanceCount: 1, baseVertex: 0, baseInstance: 0)
         e.drawIndexedPrimitives(type: .triangle, indexCount: ringCount, indexType: .uint32, indexBuffer: ringIdx, indexBufferOffset: 0, instanceCount: 9, baseVertex: 0, baseInstance: 1) }
-        e.setRenderPipelineState(render["sky"]!); e.setFragmentTexture(clouds, index: 0); e.setFragmentBytes(&heavens, length: MemoryLayout<Heavens>.stride, index: 2); e.setDepthStencilState(depthSky); e.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: 3)
+        e.setRenderPipelineState(render["sky"]!); e.setFragmentTexture(clouds, index: 0); e.setFragmentTexture(galaxy, index: 1); e.setFragmentBytes(&heavens, length: MemoryLayout<Heavens>.stride, index: 2); e.setDepthStencilState(depthSky); e.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: 3)
         e.endEncoding()
 
         func pass(_ name: String, _ tex: [MTLTexture], _ W: Int, _ H: Int) {

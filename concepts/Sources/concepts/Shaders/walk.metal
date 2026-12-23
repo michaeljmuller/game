@@ -522,7 +522,7 @@ static float3 rayAt(float2 uv, constant Frame &F) {
     float4 h = F.invViewProj * float4(uv * float2(2, -2) + float2(-1, 1), 0.5, 1); return normalize(h.xyz / h.w - F.eye.xyz);
 }
 // The sky at any hour. Swift works out the places and colors, in Heavens.swift.
-struct Heavens { float4 sun, moon, small, zenith, horizon, west, glow, cloudSun, cloudMoon, disc, axis, pick, night; };
+struct Heavens { float4 sun, moon, small, zenith, horizon, west, glow, cloudSun, cloudMoon, disc, axis, pick, night, station, stationOld; };
 static float3 around(float3 d, float3 k, float a) { float c = cos(a), s = sin(a); return d * c + cross(k, d) * s + k * dot(k, d) * (1 - c); }
 // The clouds never change shape, so they are drawn once. Each point holds how much sky shows through, how much light of the
 // sky it catches, and how brightly it is lit from ten places on the path of the sun.
@@ -548,7 +548,7 @@ static float3 heavens(float3 d, constant Heavens &H, texture2d_array<float> clou
     d.y = max(d.y, 0.0); d = normalize(d); float c = saturate(dot(d, H.sun.xyz)), m = saturate(dot(d, H.moon.xyz));
     float side = 0.5 + 0.5 * dot(normalize(d.xz + 1e-5), normalize(H.sun.xz));
     float3 air = mix(mix(H.horizon.rgb, H.west.rgb, side * side), H.zenith.rgb, pow(d.y, 0.40));
-    air += H.glow.rgb * (0.16 * pow(c, 10.0) + 0.5 * pow(c, 180.0)) + H.cloudMoon.rgb * (0.10 * pow(m, 24.0) + 0.55 * pow(m, 900.0));
+    air += H.glow.rgb * (0.16 * pow(c, 10.0) + 0.5 * pow(c, 180.0)) + H.cloudMoon.rgb * (0.10 * pow(m, 24.0) + 0.30 * pow(m, 900.0));
     open = 1; if (d.y < 0.005) return air;
     float2 uv = uvFromDir(d); float4 q[3]; for (int k = 0; k < 3; k++) q[k] = clouds.sample(skyS, uv, k, level(lod));
     float lit[CLOUD_LIGHTS + 1] = { q[0].b, q[0].a, q[1].r, q[1].g, q[1].b, q[1].a, q[2].r, q[2].g, q[2].b, q[2].a, q[2].a };
@@ -558,24 +558,64 @@ static float3 heavens(float3 d, constant Heavens &H, texture2d_array<float> clou
     float fade = exp(-1100 / d.y * 0.000010) * smoothstep(0.005, 0.022, d.y);
     open = mix(1.0, q[0].r, fade); return mix(air, col + q[0].r * air, fade);
 }
-static float3 oneMoon(float3 d, float3 at, float size, float3 tint, constant Heavens &H, thread float &cover) {
-    if (dot(d, at) < 0.99) { cover = 0; return 0; }
-    float3 x = normalize(cross(float3(0, 1, 0), at)), y = cross(at, x); float4 m = moon(d, at, size, float3(dot(H.sun.xyz, x), dot(H.sun.xyz, y), -dot(H.sun.xyz, at)), tint);
-    cover = m.a; return m.rgb * m.a;
+// The face of a moon. n is a point on its ball, and z points to the viewer.
+static void craters(float3 n, float S, float most, float seed, thread float3 &bend, thread float &tone) {
+    float3 g = n * S; int3 i = int3(floor(g));
+    for (int z = -1; z <= 1; z++) for (int y = -1; y <= 1; y++) for (int x = -1; x <= 1; x++) {
+        int3 k = i + int3(x, y, z) + int(seed) * 57; float3 c = float3(i + int3(x, y, z)) + 0.15 + 0.7 * float3(h01(k), h01(k + int3(0, 0, 311)), h01(k + int3(0, 0, 622)));
+        float far = length(c); if (abs(far - S) > 0.5) continue; c /= far;
+        float R = most / S * (0.30 + 0.70 * pow(h01(k + int3(0, 0, 933)), 2.2)), t = distance(n, c) / R; if (t > 1.7) continue;
+        float3 out = n - c; out -= n * dot(out, n); out /= max(length(out), 1e-5);
+        float rim = exp(-pow((t - 1) / 0.17, 2.0)), slope = (t < 1 ? 0.95 * t * smoothstep(0.15, 0.6, t) : 0.0) - 2 * (t - 1) / 0.17 * 0.32 * rim;
+        bend -= out * slope * 0.62 * smoothstep(0.05, 0.45, n.z); tone += 0.20 * rim - 0.16 * smoothstep(1.0, 0.75, t);
+    }
+}
+static float3 moonFace(float3 n, float3 lit, float3 tint, float seed, float fine) {
+    float seas = smoothstep(0.02, 0.24, fbm(n * 1.55 + seed * 7.3, 5)), tone = mix(0.92, 0.50, seas) + 0.16 * fbm(n * 9 + seed, 4); float3 bend = 0;
+    craters(n, 2.6, 0.62, seed, bend, tone); craters(n, 6, 0.60, seed + 1, bend, tone); if (fine > 0) craters(n, 14, 0.62, seed + 2, bend, tone);
+    // Young craters throw bright dust over half of the face.
+    for (int k = 0; k < 3; k++) {
+        float3 c = normalize(k == 0 ? float3(0.12, -0.70, 0.70) : k == 1 ? float3(-0.46, 0.18, 0.87) : float3(0.55, 0.42, 0.72)); float d = distance(n, c), size = k == 0 ? 0.085 : 0.055;
+        float3 x = normalize(cross(c, float3(0, 1, 0))), y = cross(c, x), o = n - c; float a = atan2(dot(o, x), dot(o, y)), t = d / size;
+        float ray = smoothstep(0.12, 0.62, vnoise(float3(cos(a) * 4.5, sin(a) * 4.5, seed + k)) + 0.35 * vnoise(float3(cos(a) * 13, sin(a) * 13, d * 5)));
+        tone += 0.42 * ray * exp(-d * (k == 0 ? 2.6 : 4.5)) * smoothstep(0.9, 1.5, t) + 0.30 * smoothstep(1.25, 0.9, t);
+        float3 out = o - n * dot(o, n); out /= max(length(out), 1e-5); if (t < 1.6) bend -= out * ((t < 1 ? 0.8 * t : 0.0) - 2 * (t - 1) / 0.2 * 0.30 * exp(-pow((t - 1) / 0.2, 2.0))) * 0.6;
+    }
+    return tint * max(tone, 0.12) * (smoothstep(-0.04, 0.55, dot(normalize(n + bend), lit)) * smoothstep(-0.10, 0.06, dot(n, lit)));
+}
+static float3 oneMoon(float3 d, float3 at, float size, float3 tint, float seed, constant Heavens &H, thread float &cover) {
+    cover = 0; if (dot(d, at) < 0.99) return 0;
+    float3 x = normalize(cross(float3(0, 1, 0), at)), y = cross(at, x); float2 q = float2(dot(d, x), dot(d, y)) / size; float r2 = dot(q, q); if (r2 > 1) return 0;
+    cover = smoothstep(1.0, 0.97, r2);
+    return (moonFace(float3(q, sqrt(1 - r2)), float3(dot(H.sun.xyz, x), dot(H.sun.xyz, y), -dot(H.sun.xyz, at)), tint, seed, size > 0.015 ? 1 : 0) + tint * float3(0.010, 0.013, 0.018) * H.night.x) * cover;
+}
+// The galaxy does not change, so it is drawn once, for the whole ball of the sky.
+kernel void bakeGalaxy(texture2d<float, access::write> out [[texture(0)]], uint2 g [[thread_position_in_grid]]) {
+    float2 uv = (float2(g) + 0.5) / float2(out.get_width(), out.get_height()); float a = (uv.x - 0.5) * 2 * M_PI_F, b = (0.5 - uv.y) * M_PI_F;
+    out.write(float4(galaxy(float3(sin(a) * cos(b), sin(b), -cos(a) * cos(b))), 1), g);
 }
 // A small copy of the sky, for reflections, haze and soft light.
 kernel void smallSky(texture2d<float, access::write> out [[texture(0)]], texture2d_array<float> clouds [[texture(1)]], constant Heavens &H [[buffer(0)]], uint2 g [[thread_position_in_grid]]) {
     float open; out.write(float4(heavens(dirFromUV((float2(g) + 0.5) / float2(out.get_width(), out.get_height())), H, clouds, 2, open), 1), g);
 }
-fragment Pixel skyFragment(Full in [[stage_in]], constant Frame &F [[buffer(0)]], constant Heavens &H [[buffer(2)]], texture2d_array<float> clouds [[texture(0)]]) {
+fragment Pixel skyFragment(Full in [[stage_in]], constant Frame &F [[buffer(0)]], constant Heavens &H [[buffer(2)]], texture2d_array<float> clouds [[texture(0)]], texture2d<float> stream [[texture(1)]]) {
     float3 d = rayAt(in.uv, F), old = d; float open; float3 c = heavens(d, H, clouds, 0, open);
     if (d.y > 0) {
         float seen = smoothstep(0.25, 0.95, open) * smoothstep(0.0, 0.02, d.y), dark = H.night.x, hide, both;
-        float3 m = oneMoon(d, H.moon.xyz, 0.0230, float3(1.0, 0.94, 0.84), H, hide) * mix(0.10, 0.62, dark); both = hide;
-        m += oneMoon(d, H.small.xyz, 0.0095, float3(0.75, 0.88, 1.0), H, hide) * mix(0.09, 0.60, dark); both = max(both, hide);
-        if (H.night.y > 0) m += starField(around(d, H.axis.xyz, -H.axis.w), false) * H.night.y * (1 - both) * smoothstep(0.0, 0.12, d.y) * 0.55;
-        c += m * seen + H.disc.rgb * smoothstep(0.99955, 0.99985, dot(d, H.sun.xyz)) * smoothstep(0.1, 0.8, open);
+        float3 m = oneMoon(d, H.moon.xyz, 0.0230, float3(1.0, 0.95, 0.86), 1, H, hide) * mix(0.26, 0.42, dark); both = hide;
+        m += oneMoon(d, H.small.xyz, 0.0095, float3(0.78, 0.89, 1.0), 5, H, hide) * mix(0.24, 0.60, dark) * (1 - both); both = max(both, hide);
         if (dark > 0.3 && open > 0.6) old = around(d, H.axis.xyz, -H.night.z);      // stars move, and clouds do not
+        if (H.night.y > 0) {
+            // A bright moon hides the galaxy and the faint stars.
+            float3 e = around(d, H.axis.xyz, -H.axis.w); float deep = H.night.w; float3 far = starField(e, deep > 0.02) * mix(0.55, 1.0, deep);
+            if (deep > 0.02) far += stream.sample(skyS, float2(atan2(e.x, -e.z) / (2 * M_PI_F) + 0.5, 0.5 - asin(clamp(e.y, -1.0, 1.0)) / M_PI_F), level(0)).rgb * 0.72 * deep;
+            m += far * H.night.y * (1 - both) * smoothstep(0.0, 0.14, d.y);
+        }
+        if (H.station.w > 0) {
+            float4 s = station(d, H.station.xyz, 0.032); float a = s.a * H.station.w; if (a > 0.3) old = normalize(d + H.stationOld.xyz - H.station.xyz);
+            m = mix(m + min(s.rgb, 1.2) * a * 0.17 * (1 - dark), s.rgb * 0.62, a * dark);
+        }
+        c += m * seen + H.disc.rgb * smoothstep(0.99955, 0.99985, dot(d, H.sun.xyz)) * smoothstep(0.1, 0.8, open);
     }
     Pixel o; o.color = float4(c, 1);
     o.motion = motionOf(F.plainViewProj * float4(F.eye.xyz + d * 50000, 1), F.prevViewProj * float4(F.eye.xyz + old * 50000, 1), F); return o;

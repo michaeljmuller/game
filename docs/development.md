@@ -70,6 +70,8 @@ The other important files are:
 - `../rules` is a separate package with the rules: how many blows a tree takes, what it
   leaves behind, when it grows back, and what is saved. It uses nothing from Apple, so that a
   Linux server can run it later. To test it, run `swift test` in that folder.
+- `../rules/Sources/IslandRules/Day.swift` holds the length of a day, the phases of the moons
+  and the times when the station passes. Reading it spoils a surprise.
 - `Walk/Heavens.swift` holds the paths of the sun and the moons, and the colors of the sky at
   each hour. The first start after a change to the clouds takes a few seconds longer.
 - `Walk/Woods.swift` shows what the rules decide: trees that shudder, fall and break.
@@ -106,6 +108,8 @@ Run each command from the `concepts` folder, after
 - `walk wood` saves pictures of the hand, the axe, a falling tree and its logs.
 - `walk day` saves pictures of four places at eight hours of the day. Names after the command
   limit it, such as `walk day sea forest`.
+- `walk moons` saves close pictures of the moon at different ages, the Milky Way and the
+  station.
 - `walk play` opens the window and plays by itself for less than 30 seconds. It cuts a tree,
   takes a log, saves a picture and pauses. Do not touch the mouse. Every line must say `ok`.
 - `walk approach` measures how much the picture jumps when detail appears.

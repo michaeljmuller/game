@@ -30,6 +30,8 @@ Day and night:
   `Day.seconds` in `rules/Sources/IslandRules/Day.swift`.
 - The log of a walk does not hold the hour, so `walk here` and `walk replay` show the
   afternoon.
+- The Milky Way over the beach is meant to be a little fainter than over the desert, once the
+  desert can be visited.
 - Clouds do not move. Animals and the man do the same things at night as by day.
 - A moving sun takes about 9% more drawing time, because more shadows are drawn.
 - Fireflies and glowing mushrooms, which design.md describes, are not built yet.

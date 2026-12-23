@@ -43,10 +43,18 @@ func walkMode() {
                 r.hour = h; r.cut(); for k in 0..<14 { r.draw(cam, time: 20 + Float(k) / 60, into: t) }; r.save(t, out.appendingPathComponent(String(format: "day-%@-%04.0f.png", name, h * 100)))
             }
         }
+    case "moons":
+        // Close pictures of the moon by age, then the galaxy without a moon, then the station by night and by day
+        let t = r.target(1280, 720); r.resize(1280, 720, scale: 1); let sea = stand(-60, 10, 0, 0)
+        func shot(_ name: String, _ c: Camera) { r.cut(); for k in 0..<14 { r.draw(c, time: 20 + Float(k) / 60, into: t) }; r.save(t, out.appendingPathComponent("moons-\(name).png")) }
+        func toward(_ d: SIMD4<Float>, _ fov: Float) -> Camera { Camera(eye: sea.eye, yaw: atan2f(d.x, -d.z), pitch: asinf(d.y), fov: fov) }
+        for (name, age, hour) in [("full", 0.5, 22), ("half", 0.29, 19.6), ("crescent", 0.17, 18.9), ("day", 0.30, 15)] as [(String, Float, Float)] { r.hour = hour; r.moonAge = age; shot(name, toward(Heavens.at(hour, before: hour, moonAge: age).0.moon, 5)) }
+        r.moonAge = 0; r.hour = 23; shot("galaxy", Camera(eye: sea.eye, yaw: 0, pitch: 0.55, fov: 80)); shot("galaxybeach", stand(0, 6, 3.1, 0.25)); shot("darkforest", stand(33, -112, 0.25, 0.10))
+        r.station = (0.42, 1234); shot("station", toward(Heavens.at(23, before: 23, station: r.station).0.station, 12)); r.hour = 13; shot("stationday", toward(Heavens.at(13, before: 13, station: r.station).0.station, 12))
     case "bench":
         r.resize(width, height, scale: scale)
         let t = r.target(width, height), path: [V2] = [V2(0, 0), V2(-1, -25), V2(8, -48), V2(18, -70), V2(27, -90), V2(36, -118)]
-        r.cut(); r.timings = []
+        r.cut(); r.timings = []; r.moonAge = 0       // a night without a moon shows the most stars, so it is the slowest
         let n = 480
         for k in 0..<n {
             let s = Float(k) / Float(n) * Float(path.count - 1), i = min(Int(s), path.count - 2), p = path[i] + (path[i + 1] - path[i]) * (s - Float(i))
@@ -109,6 +117,6 @@ func walkMode() {
         let peak = max(l.map(abs).max()!, rr.map(abs).max()!), rms = (l.reduce(0) { $0 + $1 * $1 } / Float(n)).squareRoot()
         print(String(format: "  12 seconds of sound: peak %.2f, average level %.3f, bad values %d", peak, rms, l.filter { !$0.isFinite }.count))
     case nil, "play": MainActor.assumeIsolated { runWalkWindow(r, world: world, scale: scale) }
-    case let other?: fail("Unknown: walk \(other). Use shots, bench, check, shimmer, animals, people, wood, play, day, gif, gait, replay, slow, here, twigs, movie or sound, or nothing to play.")
+    case let other?: fail("Unknown: walk \(other). Use shots, bench, check, shimmer, animals, people, wood, play, day, moons, gif, gait, replay, slow, here, twigs, movie or sound, or nothing to play.")
     }
 }

@@ -45,4 +45,10 @@ final class WorldTests: XCTestCase {
         XCTAssertEqual(Double(h.filter { $0 > 6 && $0 < 18 }.count) / 750, 0.6, accuracy: 0.03)
         for (a, b) in zip(h, h.dropFirst()) { XCTAssertTrue(b > a || a > 23.9, "time never goes back") }
     }
+    func testMoonsAndStation() {
+        XCTAssertEqual(Day.moon(0), Day.moon(Day.seconds * Day.moonDays), accuracy: 0.001)
+        let days = (0..<300).filter { Day.pass(on: $0) != nil }; XCTAssertTrue(zip(days, days.dropFirst()).allSatisfy { $1 - $0 <= 3 })
+        let night = days.filter { let h = Day.hour(Day.pass(on: $0)! + Day.stationSeconds / 2); return h < 5 || h > 19 }; XCTAssertGreaterThan(night.count * 3, days.count)
+        XCTAssertNil(Day.station(0)); XCTAssertEqual(Double(Day.station(Day.pass(on: 1)! + 13)!.along), 0.5, accuracy: 0.01)
+    }
 }
