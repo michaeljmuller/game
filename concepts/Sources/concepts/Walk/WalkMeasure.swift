@@ -182,3 +182,20 @@ func measureTrees(_ r: WalkRenderer, _ world: BeachWorld) -> Bool {
     for (i, d) in distances.enumerated() { let n = Float(picks.count), l = sum[i].l / n, good = abs(l / last - 1) < 0.08 && abs(l - 1) < 0.15; ok = ok && good; last = l; print(String(format: "  %@ %3.0f m: brightness %.2f, red to green %.2f of the closest view", good ? "ok  " : "FAIL", d, l, sum[i].warm / n)) }
     return ok
 }
+
+/// Measures what each part of the picture costs. At every spot along the walk, all variants are drawn in turn, and the
+/// fastest of several frames counts. Work by other programs only ever slows a frame down, so this hides most of it.
+func measureCost(_ r: WalkRenderer, _ world: BeachWorld, _ views: [Camera], only: Bool, into t: MTLTexture) {
+    let parts = only ? [""] : ["", "shadows", "leaves", "cards", "solid", "fading", "ground", "sea", "corners", "sharpening", "glow", "world"]; var sum = [Double](repeating: 0, count: parts.count)
+    for (n, c) in views.enumerated() {
+        r.off = []; r.cut(); for k in 0..<6 { r.draw(c, time: Float(n) + Float(k) / 60, into: t) }
+        var best = [Double](repeating: 1e9, count: parts.count)
+        for round in 0..<5 { for (i, p) in parts.enumerated() {
+            r.off = p.isEmpty ? [] : p == "world" ? ["shadows", "leaves", "cards", "solid", "ground", "sea"] : [p]; r.finish(); r.draw(c, time: Float(n) + 0.1 + Float(round) / 60, into: t); r.finish(); best[i] = min(best[i], r.timings.last!)
+        } }
+        for i in parts.indices { sum[i] += best[i] / Double(views.count) }
+    }
+    if !only { for n in [4, 10, 15] where n < views.count { r.off = []; r.cut(); r.draw(views[n], time: 1, into: t); r.finish(); print("  spot \(n + 1)"); for l in r.heaviest(world, 8) { print("    " + l) } } }
+    r.off = []; print(String(format: "  everything: %.1f ms", sum[0]))
+    for (i, p) in parts.enumerated().dropFirst() { print(String(format: "  without %@: %.1f ms (%+.1f)", p, sum[i], sum[i] - sum[0])) }
+}

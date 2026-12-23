@@ -6,13 +6,13 @@ in order of priority. The long-term order of work is in design.md.
 ## Known problems
 
 - Trees and vines still change a little when their detail changes, most visibly at the
-  stone arch. `walk approach` measures it. In December 2026, 1.2% of the picture changed
+  stone arch. `walk approach` measures it. In December 2026, 0.8% of the picture changed
   noticeably for each step.
 - The game uses about 4 GB of memory. That is too much for an 8 GB Mac, an iPhone or
   an iPad. The largest parts are not measured yet.
 - The first second after the start has a short stutter.
-- In a window of 4608 x 1908 on a busy M5 Max, some frames take twice as long as they must.
-  Find what costs the most time, and make it faster.
+- Blending between detail levels takes about a quarter of the drawing time, because both
+  levels are drawn. `walk cost` measures it.
 
 ## Beach
 

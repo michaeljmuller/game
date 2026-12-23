@@ -30,7 +30,10 @@ final class WalkRenderer {
     private var render: [String: MTLRenderPipelineState] = [:], compute: [String: MTLComputePipelineState] = [:]
     private var vb: MTLBuffer!, ib: MTLBuffer!, placed: MTLBuffer!, kindBuf: MTLBuffer!, grid: MTLBuffer!, gridIdx: MTLBuffer!, ringIdx: MTLBuffer!, layerBuf: MTLBuffer!
     /// 1 in play. Larger values change detail sooner, which the approach test uses.
+    private var kindAt: [Int: Int] = [:]
     var detailScale: Float = 1
+    /// Parts of the picture to leave out, so that `walk cost` can measure them.
+    var off: Set<String> = []
     /// Stops the eye from adjusting to shade, so that a test can compare brightness.
     var steadyEye = false
     private var gridCount = 0, ringCount = 0, placedCount = 0
@@ -45,7 +48,7 @@ final class WalkRenderer {
     private let frames = DispatchSemaphore(value: 2)
     private var frameNo = 0, prevPlain: M4?, prevTime: Float = 0, prevEye = V3.zero
     private var cascadeEye = [V3](repeating: V3(9e9, 0, 0), count: 4), cascadeM = [M4](repeating: M4(1), count: 4)
-    private let cascadeHalf: [Float] = [9, 34, 130, 430], cascadeLod: [UInt32] = [1, 1, 2, 2], shadowSize = 3072
+    private let cascadeHalf: [Float] = [9, 34, 130, 430], cascadeLod: [UInt32] = [1, 2, 3, 3], shadowSize = 3072
     private static let views = 6        // camera, four shadows, and things changing detail
     // Sized to the window
     private var w = 0, h = 0, outW = 0, outH = 0
@@ -77,6 +80,16 @@ final class WalkRenderer {
         stageNames = []
     }
     /// Objects drawn in the last frame, by view (0 is the camera, the rest are shadows), as thousands of triangles.
+    /// The sorts of object that draw the most triangles in the last frame, as "name, detail level, thousands, of which blending".
+    func heaviest(_ world: BeachWorld, _ n: Int = 12) -> [String] {
+        let a = argBufs[(frameNo + 2) % 3].contents().assumingMemoryBound(to: UInt32.self), S = slots.count; var list: [(String, Int, Int)] = []
+        func count(_ v: Int, _ s: Int) -> Int { let k = (v * S + s) * 5; return Int(a[k]) * Int(a[k + 1]) / 3000 }
+        for (i, k) in world.kinds.sorted(by: { $0.key < $1.key }) { guard let at = kindAt[i] else { continue }
+            let group = world.groups.first { $0.value.contains(i) }!; let first = at
+            for l in 0..<k.ends.count { list.append(("\(group.key) \(i - group.value.lowerBound + 1) level \(l)", count(0, first + l), count(5, first + l))) }
+        }
+        return list.sorted { $0.1 + $0.2 > $1.1 + $1.2 }.prefix(n).map { "\($0.0): \($0.1 + $0.2)k triangles, \($0.2)k of them blending" }
+    }
     func triangles() -> [Int] {
         let a = argBufs[(frameNo + 2) % 3].contents().assumingMemoryBound(to: UInt32.self)
         return (0..<Self.views).map { v in (0..<slots.count).reduce(0) { let k = (v * slots.count + $1) * 5; return $0 + Int(a[k]) * Int(a[k + 1]) / 3 } / 1000 }
@@ -209,7 +222,7 @@ final class WalkRenderer {
             k.radius = s.lods[0].v.reduce(Float(0)) { max($0, length($1.p - V3(0, k.midY, 0))) }
             for m in s.lods { refs.append((meshes.count, counts[i] ?? 0, false)); meshes.append(m) }
             if s.card { layers.append(UInt32(cardKinds.count)); cardKinds.append((kinds.count, s.lods.count > 1 ? s.lods[1] : s.lods[0])); refs.append((0, counts[i] ?? 0, true)) } else { layers.append(0) }
-            kindOf[i] = kinds.count; kinds.append(k)
+            kindOf[i] = kinds.count; kinds.append(k); kindAt[i] = Int(k.firstSlot)
         }
         let stride = MemoryLayout<Vertex>.stride, nv = meshes.reduce(0) { $0 + $1.v.count }, ni = meshes.reduce(0) { $0 + $1.i.count }
         vb = dev.makeBuffer(length: nv * stride)!; ib = dev.makeBuffer(length: ni * 4)!
@@ -411,6 +424,8 @@ final class WalkRenderer {
         return (n(r.2 + r.0), n(r.2 - r.0), n(r.2 + r.1), n(r.2 - r.1), far ? SIMD4(0, 0, 0, 1e9) : n(r.2))
     }
 
+    /// Waits until every frame so far is complete.
+    func finish() { for _ in 0..<2 { frames.wait() }; for _ in 0..<2 { frames.signal() } }
     func draw(_ cam: Camera, time: Float, into target: MTLTexture, present: MTLDrawable? = nil, peak: Float = 1) {
         frames.wait()
         let near: Float = 0.06, f = 1 / tanf(cam.fov / 2 * .pi / 180), aspect = Float(w) / Float(h)
@@ -454,7 +469,7 @@ final class WalkRenderer {
         for c in fresh { cull(CullData(plane: Self.planes(cascadeM[c], far: true), eye: SIMD4(cam.eye, 0), firstSlot: UInt32((c + 1) * S), minLod: cascadeLod[c], reach: cascadeHalf[c] * 1.5 + 60, shadowPass: 1)) }
         ce.endEncoding()
 
-        for c in fresh {
+        for c in fresh where !off.contains("shadow \(c)") && !off.contains("shadows") {
             let p = MTLRenderPassDescriptor(); p.depthAttachment.texture = shadowMap; p.depthAttachment.slice = c; p.depthAttachment.loadAction = .clear; p.depthAttachment.clearDepth = 1; p.depthAttachment.storeAction = .store; timeStage(p, "shadow \(c)")
             let e = cb.makeRenderCommandEncoder(descriptor: p)!
             e.setRenderPipelineState(render["shadow"]!); e.setDepthStencilState(depthShadow); e.setDepthClipMode(.clamp); e.setDepthBias(0, slopeScale: 1.5, clamp: 0.002)
@@ -474,14 +489,15 @@ final class WalkRenderer {
         e.setVertexBuffer(vb, offset: 0, index: 1); e.setVertexBuffer(placed, offset: 0, index: 2); e.setVertexBuffer(idBuf, offset: 0, index: 3); e.setVertexBuffer(kindBuf, offset: 0, index: 4); e.setVertexBuffer(layerBuf, offset: 0, index: 5)
         e.setFragmentTexture(twigs, index: 7); e.setFragmentTexture(twigNormals, index: 8)
         for (card, cut, fading) in [(false, false, false), (false, false, true), (false, true, false), (false, true, true), (true, false, false), (true, false, true)] {
+            if off.contains(card ? "cards" : cut ? "leaves" : "solid") || fading && off.contains("fading") { continue }
             e.setRenderPipelineState(render[(card ? "card" : cut ? "obj cut" : "obj") + (fading ? " fading" : "")]!)
             if card { e.setFragmentTexture(cards, index: 0); e.setFragmentTexture(cardNormals, index: 1) }
             for (s, q) in slots.enumerated() where q.card == card && (card || q.cut == cut) { e.drawIndexedPrimitives(type: .triangle, indexType: .uint32, indexBuffer: ib, indexBufferOffset: 0, indirectBuffer: args, indirectBufferOffset: ((fading ? 5 * S : 0) + s) * 20) }
         }
         e.setRenderPipelineState(render["beast"]!); drawAnimals(e)
         e.setRenderPipelineState(render["ground"]!); e.setFragmentTexture(course, index: 9); e.setFragmentTexture(contact, index: 10); e.setVertexBuffer(grid, offset: 0, index: 1); e.setVertexTexture(nearH, index: 0); e.setVertexTexture(farH, index: 1); e.setFragmentTexture(nearN, index: 2); e.setFragmentTexture(farN, index: 3)
-        e.drawIndexedPrimitives(type: .triangle, indexCount: gridCount, indexType: .uint32, indexBuffer: gridIdx, indexBufferOffset: 0, instanceCount: 1, baseVertex: 0, baseInstance: 0)
-        e.drawIndexedPrimitives(type: .triangle, indexCount: ringCount, indexType: .uint32, indexBuffer: ringIdx, indexBufferOffset: 0, instanceCount: 9, baseVertex: 0, baseInstance: 1)
+        if !off.contains("ground") { e.drawIndexedPrimitives(type: .triangle, indexCount: gridCount, indexType: .uint32, indexBuffer: gridIdx, indexBufferOffset: 0, instanceCount: 1, baseVertex: 0, baseInstance: 0)
+        e.drawIndexedPrimitives(type: .triangle, indexCount: ringCount, indexType: .uint32, indexBuffer: ringIdx, indexBufferOffset: 0, instanceCount: 9, baseVertex: 0, baseInstance: 1) }
         e.setRenderPipelineState(render["sky"]!); e.setDepthStencilState(depthSky); e.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: 3)
         e.endEncoding()
 
@@ -489,7 +505,7 @@ final class WalkRenderer {
             let k = cb.makeComputeCommandEncoder()!; k.setComputePipelineState(compute[name]!); for (i, t) in tex.enumerated() { k.setTexture(t, index: i) }
             k.setBytes(&F, length: FS, index: 0); k.dispatchThreads(MTLSize(width: W, height: H, depth: 1), threadsPerThreadgroup: MTLSize(width: 8, height: 8, depth: 1)); k.endEncoding()
         }
-        pass("contact", [depth, ao], ao.width, ao.height); pass("applyContact", [color, ao, color2], w, h)
+        if !off.contains("corners") { pass("contact", [depth, ao], ao.width, ao.height) }; pass("applyContact", [color, ao, color2], w, h)
 
         let wp = MTLRenderPassDescriptor()
         for (j, t) in [color2!, motion!].enumerated() { wp.colorAttachments[j].texture = t; wp.colorAttachments[j].loadAction = .load; wp.colorAttachments[j].storeAction = .store }
@@ -497,18 +513,20 @@ final class WalkRenderer {
         let we = cb.makeRenderCommandEncoder(descriptor: wp)!
         we.setRenderPipelineState(render["sea"]!); we.setVertexBytes(&F, length: FS, index: 0); we.setFragmentBytes(&F, length: FS, index: 0); we.setFragmentBytes(&U, length: US, index: 1)
         for (i, t) in [depth!, color!, nearN!, farN!, sky!, shadowMap!].enumerated() { we.setFragmentTexture(t, index: i) }
-        we.drawPrimitives(type: .triangleStrip, vertexStart: 0, vertexCount: 4); we.endEncoding()
+        if !off.contains("sea") { we.drawPrimitives(type: .triangleStrip, vertexStart: 0, vertexCount: 4) }; we.endEncoding()
 
         var final: MTLTexture = color2
-        if let s = scaler {
+        if let s = scaler, !off.contains("sharpening") {
             s.colorTexture = color2; s.depthTexture = depth; s.motionTexture = motion; s.outputTexture = smoothOut; s.isDepthReversed = true
             s.jitterOffsetX = -jp.x; s.jitterOffsetY = -jp.y; s.motionVectorScaleX = 1; s.motionVectorScaleY = 1; s.reset = prevPlain == nil; s.preExposure = 1
             s.encode(commandBuffer: cb); final = smoothOut
         }
+        if !off.contains("glow") {
         pass("shrink", [final, small[0]], small[0].width, small[0].height)
         MPSImageGaussianBlur(device: dev, sigma: Float(outW) * 0.0012 / 4 * 2).encode(commandBuffer: cb, sourceTexture: small[0], destinationTexture: small[1])
         pass("shrink", [small[1], small[2]], small[2].width, small[2].height)
         MPSImageGaussianBlur(device: dev, sigma: Float(outW) * 0.012 / 16).encode(commandBuffer: cb, sourceTexture: small[2], destinationTexture: small[3])
+        }
         let fp = MTLRenderPassDescriptor(); fp.colorAttachments[0].texture = target; fp.colorAttachments[0].loadAction = .dontCare; fp.colorAttachments[0].storeAction = .store
         timeStage(fp, "finish")
         let fe = cb.makeRenderCommandEncoder(descriptor: fp)!

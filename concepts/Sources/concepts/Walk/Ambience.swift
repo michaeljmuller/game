@@ -4,10 +4,10 @@ import simd
 /// Gentle waves, a soft breeze, birds and footsteps, all made from noise and sine waves as they play.
 final class Ambience {
     // Set by the game each frame, read by the audio thread.
-    var shore: Float = 0, forest: Float = 0, time: Float = 0
+    var shore: Float = 0, forest: Float = 0, brook: Float = 0, time: Float = 0
     private var stepWanted = 0, stepDone = 0, stepWet = false
     private var seed: UInt32 = 12345, t: Float = 0
-    private var low = (Float(0), Float(0)), mid = (Float(0), Float(0)), wind = (Float(0), Float(0)), stepLow: Float = 0, stepEnv: Float = 0
+    private var low = (Float(0), Float(0)), mid = (Float(0), Float(0)), wind = (Float(0), Float(0)), water = (Float(0), Float(0), Float(0), Float(0)), plop: Float = 0, plopHz: Float = 500, plopAt: Float = 0, stepLow: Float = 0, stepEnv: Float = 0
     private struct Bird { var age: Float = 9, length: Float = 0, f0: Float = 0, f1: Float = 0, wobble: Float = 0, pan: Float = 0, gain: Float = 0, phase: Float = 0, left = 0, gap: Float = 0 }
     private var birds = [Bird](repeating: Bird(), count: 4)
     private var engine: AVAudioEngine?
@@ -17,6 +17,8 @@ final class Ambience {
         var near: Float = 90
         for d: Float in [0, 4, 10, 20, 40, 70] where near > 89 { for a in 0..<8 where ground(p + V2(cosf(Float(a) * 0.785), sinf(Float(a) * 0.785)) * d) < 0.1 { near = d; break } }
         shore += (expf(-near / 28) - shore) * 0.2; forest += (smooth(12, 75, near) * 0.8 + 0.2 - forest) * 0.2
+        // The stream murmurs, and the spring that feeds it is louder.
+        let flow = 0.55 * expf(-max(0, Jungle.stream(p).d) / 7) * smooth(4, 14, near) + 1.0 * expf(-length(p - Jungle.atSpring(3, 0)) / 11); brook += (min(1, flow) - brook) * 0.2
     }
     func step(wet: Bool) { stepWet = wet; stepWanted += 1 }
     private func rnd() -> Float { seed ^= seed << 13; seed ^= seed >> 17; seed ^= seed << 5; return Float(seed) / Float(UInt32.max) }
@@ -35,6 +37,13 @@ final class Ambience {
             let gust = 0.5 + 0.3 * sinf(t * 0.37) + 0.2 * sinf(t * 0.23 + 2)
             let c = 0.02 + 0.03 * gust; wind.0 += (b - wind.0) * c; wind.1 += (a - wind.1) * c
             let w = (0.10 + 0.16 * forest) * gust; l += wind.0 * w; r += wind.1 * w
+            if brook > 0.003 {
+                // A soft rush, with bubbles that ring briefly at random pitches.
+                water.0 += (a - water.0) * 0.30; water.1 += (b - water.1) * 0.30; water.2 += (water.0 - water.2) * 0.07; water.3 += (water.1 - water.3) * 0.07
+                if rnd() < 0.00045 { plop = 0.3 + 0.7 * rnd(); plopHz = 380 + 900 * rnd() }
+                plop *= 0.9988; plopHz += plopHz * 0.00004; plopAt += plopHz * dt; if plopAt > 1 { plopAt -= 1 }
+                let ring = sinf(plopAt * 6.2832) * plop * 0.030, rush = 0.085 + 0.02 * sinf(t * 2.3) * sinf(t * 1.1); l += brook * ((water.0 - water.2) * rush + ring); r += brook * ((water.1 - water.3) * rush + ring * 0.7)
+            }
             for k in 0..<birds.count {
                 birds[k].age += dt
                 if birds[k].age > birds[k].length + birds[k].gap {

@@ -283,6 +283,8 @@ fragment Pixel groundFragment(GroundOut in [[stage_in]], constant Frame &F [[buf
             // Low reflections see the trees on the banks, not the sky.
             float up = reflect(v, s.n).y; s.gloss = max(s.gloss, flow * mix(0.10, 0.85, smoothstep(0.12, 0.60, up))); s.rough = mix(0.22, 0.06, fine);
             s.albedo += flow * fine * 0.16 * smoothstep(0.55, 0.95, crest);
+            float2 c = courseAt(p.xz, F, course).xy; float from = length(c - float2(-2.5, 0));         // where the spring lands in the pool
+            if (from < 2.6 && c.x < 1) { float ring = 0.5 + 0.5 * sin(from * 16 - T * 7), froth = vnoise(float3(p.x * 9, T * 3, p.z * 9)) + 0.5 * vnoise(float3(p.x * 23, T * 5, p.z * 23)); s.albedo = mix(s.albedo, float3(0.75, 0.83, 0.84), flow * saturate(smoothstep(1.0, 0.25, from + 0.35 * froth) * 0.9 + 0.12 * ring * smoothstep(2.6, 0.8, from))); }
         }
     }
     float touch = close && dist < 160 ? contact.sample(linClamp, (p.xz - F.patchBox.xy) * F.patchBox.z).r * smoothstep(160.0, 90.0, dist) : 0;
@@ -393,6 +395,11 @@ fragment Pixel objFragment(ObjOut in [[stage_in]], constant Frame &F [[buffer(0)
         s.n = normalize(normalize(in.n) * 0.85 + normalize(t * k * q.x + u * k * q.y + g * max(q.z, 0.1)) * 0.75);
         s.translucent = 0.75; s.gloss = mix(0.0, 0.55, smoothstep(80.0, 25.0, dist)); s.rough = 0.42;
     } else objLook(mat, fract(in.aux) / 0.98, in.shade, in.lp, p, n, dist, s);
+    if (mat == 18) {        // falling water: clear where it slides, white where it breaks
+        float T = F.eye.w, fall = smoothstep(2.4, 0.2, in.lp.y), run = in.lp.y * 1.1 + in.lp.z * -0.8, a = 0.8 * vnoise(float3(in.lp.x * 13, run * 0.7 + T * 2.0, 3)) + 0.7 * vnoise(float3(in.lp.x * 34, run * 1.3 + T * 3.6, 8)) + 0.5 * vnoise(float3(in.lp.x * 80, run * 2.6 + T * 6.0, 5));
+        float white = smoothstep(0.1 - 0.9 * fall, 1.35 - 0.6 * fall, a + 0.35);
+        s.albedo = mix(float3(0.17, 0.235, 0.215), float3(0.82, 0.90, 0.92), white); s.translucent = 0.6; s.gloss = 0.7 * (1 - 0.7 * white); s.rough = 0.14; s.n = normalize(n + float3(0.25 * a, 0, 0.25 * a));
+    }
     float seat = 1;
     float near = smoothstep(70.0, 40.0, dist);
     if (dist < 70 && (mat == 5 || mat == 22 || mat == 23 || mat == 25 || mat == 26) && inPatch(p.xz, F.patchBox)) {

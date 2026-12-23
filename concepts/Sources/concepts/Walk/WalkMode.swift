@@ -22,6 +22,7 @@ func walkMode() {
             ("stream", stand(49, -168, -0.7, -0.12)), ("ring", stand(97, -99, 1.0, 0.02)), ("jungle", stand(72, -88, 0.9, 0.06)), ("glade", { let g = Jungle.glade(); return stand(g.x - 5, g.y + 7, 0.6, 0.06) }()), ("vines", stand(29, -97, 0.55, 0.12)), ("mounds", { let g = Jungle.moundSpot ?? V2(0, 0); return stand(g.x - 4.2, g.y + 3.2, 0.93, -0.12) }()), ("shells", Camera(eye: V3(2.15, r.ground(V2(2.15, -3.7)) + 0.55, -3.7), yaw: 0.56, pitch: -0.52)), ("stump", stand(2.2, -14.6, 0.85, -0.25)),
             ("fern", { let f = world.place.filter { world.groups["ferns"]!.contains($0.mesh) }.min { length(V2($0.pos.x, $0.pos.z) - V2(29.8, -108.8)) < length(V2($1.pos.x, $1.pos.z) - V2(29.8, -108.8)) }!; return stand(f.pos.x - 1.1, f.pos.z + 1.1, 0.78, -0.72) }()),
             ("mouth", { var g = V2(0, 0), best: Float = 9e9; for x in stride(from: Float(-60), to: 60, by: 0.5) { for z in stride(from: Float(-228), to: 68, by: 0.5) { let p = V2(x, z), e = abs(Beach.inland(p) - 3.5) + 3 * abs(Jungle.stream(p).d); if e < best { best = e; g = p } } }; print("  creek mouth at \(g)"); return stand(g.x + 2.6, g.y + 2.4, -0.82, -0.42) }()),
+            ("spring", { let e = Jungle.atSpring(-5.5, 1.5), l = Jungle.atSpring(3.5, 0) - e; return stand(e.x, e.y, atan2f(l.x, -l.y), -0.06) }()),
             ("rock", { let f = world.place.filter { world.groups["rocks"]!.contains($0.mesh) && $0.scale > 0.1 && $0.scale < 0.6 }.min { length(V2($0.pos.x, $0.pos.z) - V2(29.8, -108.8)) < length(V2($1.pos.x, $1.pos.z) - V2(29.8, -108.8)) }!; return stand(f.pos.x - 1.3, f.pos.z + 1.3, 0.78, -0.70) }()),
             ("log", { let g = Jungle.logSpot ?? V2(0, 0), e = g * 2 - Jungle.logEnd, d = normalize(e - g), c = e + d * 1.3 - V2(-d.y, d.x) * 0.9, l = g + (e - g) * 0.85 - c; return stand(c.x, c.y, atan2f(l.x, -l.y), -0.55) }()),
             ("logside", { let g = Jungle.logSpot ?? V2(0, 0), d = normalize(Jungle.logEnd - g), c = g + V2(-d.y, d.x) * 5, l = g - c; return stand(c.x, c.y, atan2f(l.x, -l.y), -0.22) }())]
@@ -44,6 +45,10 @@ func walkMode() {
         }
         let ms = r.timings.dropFirst(20).sorted()
         print(String(format: "  %d x %d at %d%%: average %.1f ms, slowest 1 in 20 %.1f ms, worst %.1f ms (60 fps needs 16.7)", width, height, resolution, ms.reduce(0, +) / Double(ms.count), ms[ms.count * 95 / 100], ms.last!))
+    case "cost":
+        r.resize(width, height, scale: scale)
+        let path: [V2] = [V2(0, 0), V2(-1, -25), V2(8, -48), V2(18, -70), V2(27, -90), V2(36, -118)]
+        measureCost(r, world, (0..<16).map { n in let s = Float(n) / 16 * 5, i = Int(s), p = path[i] + (path[i + 1] - path[i]) * (s - Float(i)); return stand(p.x, p.y, 0.28 + 0.5 * sinf(s * 1.3), 0.02) }, only: args.contains("total"), into: r.target(width, height))
     case "check":
         for (n, l) in r.detail { _ = compareDetail(n, l) }
         for n in ["pace"] { let a = Walker.pace(3), b = Walker.pace(6.5); print(String(format: "  %@ %@: %.1f steps a second walking, %.1f running", a < 2.2 && b < 3 ? "ok  " : "FAIL", n, a, b)) }

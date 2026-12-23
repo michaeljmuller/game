@@ -37,14 +37,15 @@ enum BeachPlants {
         func at(_ d: V3, _ k: Float) -> V3 { let g = 1 + 0.30 * noise(d * 1.7 + off) + 0.12 * noise(d * 4.6 + off); return d * V3(R, H, R) * (g * k) }
         m.surface(level == 0 ? 40 : 20, level == 0 ? 14 : 8, .weed, 0) { u, v in let y = v * 0.999, e = (1 - y * y).squareRoot(); return at(V3(e * cosf(u * 6.283), y, e * sinf(u * 6.283)), 0.62 + 0.20 * smooth(0, 0.45, y)) - V3(0, 0.12, 0) }
         // Shaded leaves and stems fill the space between the dark middle and the outer leaves.
-        for k in 0..<N / 2 {
+        for k in 0..<N / 2 where level < 3 {
             let y = powf((Float(k) + 0.5) / Float(N / 2), 1.3), e = (1 - y * y).squareRoot(), a = Float(k) * 2.39996 + 1.1, d = V3(e * cosf(a), y, e * sinf(a)), o = at(d, 0.84) + V3(0, 0.02, 0)
             var q = RNG(seed * 7919 + k); rosette(&m, o, normalize(d / V3(R, H, R) + V3(0, 0.25, 0)), q.range(0.18, 0.24), 0.05, &q, max(1, level))
             if level == 0 && k % 3 == 0 { m.tube([at(d, 0.35) * V3(1, 0.4, 1), at(d, 0.7), o], [0.016, 0.011, 0.006], 5, .drift, 0.1) }
         }
         for k in 0..<N {
             let y = (Float(k) + 0.5) / Float(N), e = (1 - y * y).squareRoot(), a = Float(k) * 2.39996, d = V3(e * cosf(a), y, e * sinf(a)), n = normalize(d / V3(R, H, R)), o = at(d, r.range(0.93, 1.05)) + V3(0, 0.03, 0)
-            rosette(&m, o, normalize(n * 0.75 + V3(r.range(-0.3, 0.3), 0.62, r.range(-0.3, 0.3))), r.range(0.17, 0.23), r.range(0.15, 0.55) + 0.12 * y, &r, level)
+            let face = normalize(n * 0.75 + V3(r.range(-0.3, 0.3), 0.62, r.range(-0.3, 0.3))), size = r.range(0.17, 0.23), shade = r.range(0.15, 0.55) + 0.12 * y
+            if level == 3 { if k % 2 == 0 { rosette(&m, o, face, size * 1.36, shade, &r, 2) } } else { rosette(&m, o, face, size, shade, &r, level) }
         }
         return m
     }

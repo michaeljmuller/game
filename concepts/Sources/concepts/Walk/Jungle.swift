@@ -26,7 +26,13 @@ enum Jungle {
         return best
     }
     static func bend(_ p: V2) -> V2 { p + V2(noise(V3(p.x / 9, 1, p.y / 9)), noise(V3(p.x / 9, 6, p.y / 9))) * 2.6 }
-    static func stream(_ p: V2) -> (d: Float, t: Float) { let q = near(streamPath, bend(p)); return (q.d - 0.35 * noise(V3(p.x / 2.5, 3, p.y / 2.5)), q.t) }
+    /// The stream begins in a round pool, where a spring falls from a ledge of rock.
+    static func stream(_ p: V2) -> (d: Float, t: Float) { let b = bend(p), q = near(streamPath, b); return (min(q.d, length(b - streamPath[0]) - 1.8) - 0.35 * noise(V3(p.x / 2.5, 3, p.y / 2.5)), q.t) }
+    /// The middle of that pool, and the direction from there to the ledge.
+    static let spring: V2 = { var p = streamPath[0]; for _ in 0..<30 { p += (streamPath[0] - bend(p)) * 0.6 }; return p }(), uphill = normalize(streamPath[0] - streamPath[1]), ledge: Float = 2.6
+    /// Metres uphill and to the side of the pool.
+    static func fromSpring(_ p: V2) -> V2 { let q = p - spring; return V2(dot(q, uphill), q.y * uphill.x - q.x * uphill.y) }
+    static func atSpring(_ up: Float, _ side: Float) -> V2 { spring + uphill * up + V2(-uphill.y, uphill.x) * side }
     /// Where a point lies on the stream: metres downstream, metres to the side, and its share of the whole length.
     /// Neighbouring stretches blend into each other, so nothing jumps at the bends.
     static func course(_ p: V2) -> (along: Float, across: Float, share: Float) {
@@ -41,7 +47,7 @@ enum Jungle {
     }
     static func side(_ p: V2) -> Float { min(near(sidePath, bend(p)).d, length(p - ring) - 4) }
     /// Kept clear of trees: trail, clearing, side path, ring and stream.
-    static func open(_ p: V2) -> Float { min(Beach.open(p), min(near(sidePath, bend(p)).d - 0.6, min(length(p - ring) - ringRadius, stream(p).d - 0.6))) }
+    static func open(_ p: V2) -> Float { min(Beach.open(p), min(near(sidePath, bend(p)).d - 0.6, min(length(p - ring) - ringRadius, min(length(p - spring) - 6, stream(p).d - 0.6)))) }
 
     static func field(_ p: V2, _ size: Float, _ k: Float) -> Float { noise(V3(p.x / size, k, p.y / size)) + 0.45 * noise(V3(p.x / size * 2.3, k + 3, p.y / size * 2.3)) }
     /// The most open natural glade within reach, for test pictures.
@@ -68,6 +74,10 @@ enum Jungle {
                 let bank = b + 0.10 * smooth(0.5, 1.1, s.d) + 0.62 * powf(max(0, s.d - 0.9), 1.15)
                 y = min(y, max(bank, min(y, b)))
             }
+            let f = fromSpring(p); if abs(f.y) < 12 && f.x > 1 && f.x < 18 {
+                let edge = 0.35 * noise(V3(p.x / 1.1, 31, p.y / 1.1)), top = bed[0] + 0.05 + ledge + 0.25 * noise(V3(p.x / 2, 33, p.y / 2))
+                y = max(y, mix(y, top, smooth(3.0, 4.0, f.x + edge * smooth(0.6, 1.4, abs(f.y))) * smooth(10, 4, abs(f.y)) * smooth(17, 8, f.x)))
+            }
             return y
         }
         land.level = { p, y in
@@ -85,14 +95,29 @@ enum Jungle {
 
     // MARK: Small things
 
-    static func duneGrass(blades: Int, height: ClosedRange<Float>, spread: Float, droop: ClosedRange<Float>, dry: ClosedRange<Float>, heads: Int, seed: Int) -> Mesh {
+    static func duneGrass(blades: Int, height: ClosedRange<Float>, spread: Float, droop: ClosedRange<Float>, dry: ClosedRange<Float>, heads: Int, seed: Int, far: Bool = false) -> Mesh {
         var r = RNG(seed), m = Mesh()
         for b in 0..<blades {
             let a = r.next() * 6.28, q = r.next() * 6.28, rad = spread * r.next().squareRoot(), o = V3(cosf(q) * rad, -0.05, sinf(q) * rad), h = r.range(height.lowerBound, height.upperBound) * (1 - 0.35 * rad / max(spread, 0.01)), e = r.range(droop.lowerBound, droop.upperBound)
-            let d = V3(cosf(a), 0, sinf(a)), w = V3(-d.z, 0, d.x) * 0.0048, s = r.range(dry.lowerBound, dry.upperBound)
+            let d = V3(cosf(a), 0, sinf(a)), w = V3(-d.z, 0, d.x) * (far ? 0.0115 : 0.0048), s = r.range(dry.lowerBound, dry.upperBound)
             func at(_ t: Float) -> V3 { o + d * (e * h * t * t) + V3(0, h * (t - 0.42 * e * t * t * t), 0) }
-            for k in 0..<4 { let t0 = Float(k) / 4, t1 = Float(k + 1) / 4, w0 = w * (1 - t0 * 0.9), w1 = w * (1 - t1); m.quad(at(t0) - w0, at(t0) + w0, at(t1) + w1, at(t1) - w1, .grass, s) }
+            if far { if b % 5 < 2 { let c = w * 0.72; m.tri(at(0) - w, at(0) + w, at(0.5) + c, .grass, s); m.tri(at(0) - w, at(0.5) + c, at(0.5) - c, .grass, s); m.tri(at(0.5) - c, at(0.5) + c, at(1), .grass, s) } } else { for k in 0..<4 { let t0 = Float(k) / 4, t1 = Float(k + 1) / 4, w0 = w * (1 - t0 * 0.9), w1 = w * (1 - t1); m.quad(at(t0) - w0, at(t0) + w0, at(t1) + w1, at(t1) - w1, .grass, s) } }
             if b < heads { for _ in 0..<16 { let t = r.range(0.80, 1.0), c = at(t), v = V3(r.range(-1, 1), r.range(0, 1), r.range(-1, 1)) * 0.028; m.tri(c, c + v + w, c + v * 1.6, .grass, 1) } }
+        }
+        return m
+    }
+    /// Water running over a ledge: a wide fall and two thin ones beside it. The origin is on the pool, below the lip.
+    /// floor gives the height of the rock at a point, so that the water lies on it.
+    static func springWater(floor: (V2) -> Float) -> Mesh {
+        var m = Mesh()
+        for (x, wide, seed) in [(0, 0.36, 1), (0.52, 0.10, 2), (-0.47, 0.07, 3)] as [(Float, Float, Int)] {
+            let lip = V2(x, -0.35), H = floor(lip) + 0.03
+            m.surface(wide > 0.2 ? 28 : 10, 60, .falls, 0.5) { u, v in
+                let g = u * 2 - 1, t = max(0, (v - 0.3) / 0.7), back = 1.5 * max(0, 1 - v / 0.3), spread = wide * (0.70 + 0.45 * t) * (1 + 0.35 * noise(V3(v * 6, Float(seed) * 5, g > 0 ? 3 : 8)))
+                let bump = 0.07 * noise(V3(g * 4 + Float(seed) * 9, v * 3.5, 2)), z = -0.35 - back * 0.9 + 1.55 * t + 0.10 * (1 - g * g) + bump, px = x * (1 - 0.3 * back / 1.5) + g * spread
+                // On top it follows the rock. Past the lip it falls freely, but never behind the rock face.
+                return V3(px, t <= 0 ? floor(V2(px, z)) + 0.05 * (1 - g * g) + 0.01 : max(H * (1 - powf(t, 1.7)) - 0.05 * t, floor(V2(px, z)) + 0.02), z)
+            }
         }
         return m
     }
@@ -276,23 +301,24 @@ enum Jungle {
         var made = [ObjectKind?](repeating: nil, count: trees.count + small.count)
         made.withUnsafeMutableBufferPointer { b in nonisolated(unsafe) let b = b
             DispatchQueue.concurrentPerform(iterations: b.count) { i in
-                b[i] = i < trees.count ? trees[i].kind(i == 8 ? [30, 75, 150, 9000] : T, card: true) : small[i - trees.count].kind(i == trees.count ? [16, 38, 170] : [12, 30, 150], card: false, solid: i == trees.count)
+                b[i] = i < trees.count ? trees[i].kind(i == 8 ? [30, 75, 150, 9000] : T, card: true) : small[i - trees.count].kind(i == trees.count ? [16, 38, 66, 170] : [12, 30, 52, 150], card: false, solid: i == trees.count)
             }
         }
         let vineOf = [0, 1, 2, 3, 5], vines = add("vines", vineOf.map { trees[$0].vineKind() })
         let tree = add("trees", made[0..<trees.count].map { $0! }), shrub = add("shrubs", made[trees.count...].map { $0! })
         let palmAt = old.groups["palms"]!, palms = add("palms", palmAt.map { ObjectKind(lods: [old.meshes[$0]], ends: [140, 9000], card: true, trunk: 0.24, canopy: 1.5) })
-        let rocks = add("rocks", (0..<5).map { ObjectKind(lods: [wornRock($0, detail: 80), wornRock($0, detail: 26)], ends: [14, 420], solid: true) })
+        let rocks = add("rocks", (0..<5).map { ObjectKind(lods: [wornRock($0, detail: 80), wornRock($0, detail: 26), wornRock($0, detail: 12)], ends: [14, 32, 420], solid: true) })
         let plane = add("plane", old.groups["plane"]!.map { one(old.meshes[$0], 2500, solid: true) })
         let stones = add("stones", old.groups["stones"]!.enumerated().map { one($0.offset == 2 ? standingArch(seed: 7) : old.meshes[$0.element], 900, solid: true) } + [stonePost(height: 2.2, seed: 15), stonePost(height: 2.9, seed: 16), stonePost(height: 1.5, seed: 17)].map { one($0, 400, solid: true) })
         let ferns = add("ferns", [(0.85, 15, 141), (0.72, 13, 142), (1.0, 17, 143), (0.95, 18, 144), (0.58, 12, 145)].map { fernKind(size: $0.0, count: $0.1, seed: $0.2) })
         let treeFerns = add("tree ferns", [fernKind(size: 2.0, trunk: 3.0, count: 18, seed: 146), fernKind(size: 1.7, trunk: 1.7, count: 16, seed: 147)])
         let big = add("big leaves", [(1.7, 9, 6), (1.1, 7, 7), (2.5, 11, 8)].map { h, n, s in ObjectKind(lods: [heartLeaves(height: h, count: n, seed: s, fine: true), heartLeaves(height: h, count: n, seed: s, fine: false)], ends: [14, 130]) } + [one(paddlePlant(height: 2.9, seed: 8, flowers: false), 110), one(paddlePlant(height: 1.7, seed: 7, flowers: true), 100)])
         let grass = add("grass", [
-            duneGrass(blades: 120, height: 0.35...0.95, spread: 0.22, droop: 0.2...0.7, dry: 0.0...0.9, heads: 0, seed: 120), duneGrass(blades: 170, height: 0.6...1.35, spread: 0.30, droop: 0.4...1.0, dry: 0.2...0.8, heads: 14, seed: 121),
-            duneGrass(blades: 46, height: 0.15...0.5, spread: 0.13, droop: 0.2...0.9, dry: 0.0...0.5, heads: 0, seed: 122), duneGrass(blades: 70, height: 0.3...0.8, spread: 0.18, droop: 0.6...1.3, dry: 0.75...1.0, heads: 4, seed: 123),
-            duneGrass(blades: 90, height: 0.10...0.30, spread: 0.42, droop: 0.3...1.1, dry: 0.0...0.45, heads: 0, seed: 124), duneGrass(blades: 28, height: 0.7...1.5, spread: 0.10, droop: 0.15...0.5, dry: 0.4...1.0, heads: 9, seed: 125)].map { one($0, 95) })
+            [false, true].map { duneGrass(blades: 120, height: 0.35...0.95, spread: 0.22, droop: 0.2...0.7, dry: 0.0...0.9, heads: 0, seed: 120, far: $0) }, [false, true].map { duneGrass(blades: 170, height: 0.6...1.35, spread: 0.30, droop: 0.4...1.0, dry: 0.2...0.8, heads: 14, seed: 121, far: $0) },
+            [false, true].map { duneGrass(blades: 46, height: 0.15...0.5, spread: 0.13, droop: 0.2...0.9, dry: 0.0...0.5, heads: 0, seed: 122, far: $0) }, [false, true].map { duneGrass(blades: 70, height: 0.3...0.8, spread: 0.18, droop: 0.6...1.3, dry: 0.75...1.0, heads: 4, seed: 123, far: $0) },
+            [false, true].map { duneGrass(blades: 90, height: 0.10...0.30, spread: 0.42, droop: 0.3...1.1, dry: 0.0...0.45, heads: 0, seed: 124, far: $0) }, [false, true].map { duneGrass(blades: 28, height: 0.7...1.5, spread: 0.10, droop: 0.15...0.5, dry: 0.4...1.0, heads: 9, seed: 125, far: $0) }].map { ObjectKind(lods: $0, ends: [26, 95]) })
         let tufts = add("tufts", [(56, 0.19, 0.13, 1), (44, 0.26, 0.10, 2), (76, 0.14, 0.20, 3)].map { n, h, w, k in ObjectKind(lods: (0..<2).map { softTuft(blades: n, height: Float(h), spread: Float(w), seed: 160 + k, level: $0) }, ends: [9, 42]) })
+        let spout = add("spring", [one(springWater(floor: { land.ground(atSpring(3.9 - $0.y, -$0.x)) - land.ground(spring) }), 160)])
         let creepers = add("creepers", (0..<3).map { one(creeper(seed: 130 + $0), 120) })
         let shell = add("shells", (0..<4).map { one(shells(count: [26, 14, 40, 9][$0], seed: 140 + $0), 45) })
         let drift = add("driftwood", [(3.6, 0.17, 4, 1), (2.1, 0.09, 3, 2), (1.0, 0.035, 2, 3), (5.2, 0.27, 3, 4), (0.6, 0.02, 1, 5)].map { L, R, n, s in one(driftwood(length: L, radius: R, arms: n, seed: 150 + s), L > 2 ? 260 : 60, solid: R > 0.2) })
@@ -302,7 +328,7 @@ enum Jungle {
         beachMade.withUnsafeMutableBufferPointer { b in nonisolated(unsafe) let b = b
             DispatchQueue.concurrentPerform(iterations: 18) { i in b[i] = i < 12 ? BeachPlants.mound(radius: moundSize[i / 3].R, height: moundSize[i / 3].H, seed: 200 + i / 3, level: i % 3) : BeachPlants.smallTree(height: 2.6, seed: 210 + (i - 12) / 3, level: i % 3) }
         }
-        let mounds = add("mounds", (0..<4).map { ObjectKind(lods: Array(beachMade[$0 * 3..<$0 * 3 + 3]), ends: [9, 26, 420], trunk: moundSize[$0].R * 0.82) })
+        let mounds = add("mounds", (0..<4).map { ObjectKind(lods: Array(beachMade[$0 * 3..<$0 * 3 + 3]) + [BeachPlants.mound(radius: moundSize[$0].R, height: moundSize[$0].H, seed: 200 + $0, level: 3)], ends: [9, 26, 55, 420], trunk: moundSize[$0].R * 0.82) })
         let crooked = add("beach trees", (0..<2).map { ObjectKind(lods: Array(beachMade[12 + $0 * 3..<15 + $0 * 3]), ends: [9, 26, 420], trunk: 0.22) })
         let seedlings = add("seedlings", (0..<3).map { one(BeachPlants.seedling(seed: 220 + $0), 70) })
         let young = add("young palms", [(0.9, 0.1, 1), (1.7, 0.35, 2)].map { h, l, s in ObjectKind(lods: [palm(height: h, lean: l, seed: 230 + s, nuts: 0)], ends: [200], trunk: 0.2) })
@@ -378,6 +404,12 @@ enum Jungle {
         }
         // Stones along the stream, and stepping stones where the trail crosses it.
         for _ in 0..<5_000 { let p = V2(r.range(-34, 134), r.range(-200, -140)), d = stream(p).d; if d > 0.35 && d < 1.7 && r.next() < 0.35 { let s = 0.05 + 0.32 * powf(r.next(), 3); put(pick(rocks, 5), p, s, sink: s * 0.3) } }
+        // The spring: water runs out from under a boulder, falls down the ledge and gathers in the pool.
+        world.place.append(Placement(mesh: spout, pos: V3(atSpring(3.9, 0).x, land.ground(spring), atSpring(3.9, 0).y), angle: atan2f(-uphill.x, -uphill.y)))
+        for (n, (up, side, s, sink)) in ([(5.75, 0.1, 1.0, 0.10), (4.75, 1.45, 0.95, 0.30), (4.8, -1.5, 1.05, 0.34), (5.0, 3.1, 1.3, 0.45), (5.2, -3.3, 1.2, 0.42), (2.9, 1.6, 0.75, 0.24), (2.8, -1.75, 0.85, 0.26), (2.2, 2.9, 0.65, 0.22), (1.9, -3.1, 0.55, 0.18), (2.5, 0.75, 0.30, 0.10), (2.55, -0.7, 0.24, 0.08)] as [(Float, Float, Float, Float)]).enumerated() {
+            let p = atSpring(up, side); world.place.append(Placement(mesh: rocks + n % 5, pos: V3(p.x, land.ground(p) - sink, p.y), angle: Float(n) * 1.9, scale: s, shade: Float(n % 7) / 7))
+        }
+        for (k, side, up, s) in [(ferns + 2, 4.2, 1.5, 1.2), (ferns + 3, -4.1, 1.0, 1.1), (ferns, 3.9, -1.2, 0.9), (ferns + 1, -4.3, -1.4, 1.0), (ferns + 4, 2.3, 4.6, 0.9), (ferns, -2.5, 4.7, 0.8), (treeFerns, 5.6, 3.4, 1.0), (treeFerns + 1, -5.7, 2.6, 1.1), (big, 5.0, -0.2, 0.8), (big + 1, -5.2, 0.2, 0.9)] as [(Int, Float, Float, Float)] { put(k, atSpring(up, side), s) }
         // Two blocks that fell from the top of the arch long ago.
         put(rocks + 2, V2(37.6, -135.9), 0.42, sink: 0.14); put(rocks + 4, V2(45.4, -136.2), 0.34, sink: 0.12)
         // The old ring: some stones stand, some have fallen.

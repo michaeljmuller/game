@@ -54,7 +54,7 @@ struct Species {
                 m.picture(from: o, along: d, across: w, size: shaped ? 0.17 : 0.24, normal: V3(cosf(a) * 0.5, 0.8, sinf(a) * 0.5), .leafOne, s, curved: false) } }
         }
         // Dress the crown with pictures of leafy twigs. Fewer and larger ones cover the same area from farther away.
-        let grow = share >= 1 ? 1 : powf(share, -0.5) * 1.02, twig: Mat = slim < 0.22 ? .sprigSlim : seed % 3 == 0 ? .sprigLobed : .sprig
+        let grow = share >= 1 ? 1 : powf(share, share < 0.5 ? -0.26 : -0.5) * 1.02, twig: Mat = slim < 0.22 ? .sprigSlim : seed % 3 == 0 ? .sprigLobed : .sprig
         for k in 0..<leaves / 8 {
             var q = RNG(seed &* 1_000_003 &+ k)                       // each twig keeps its own place at every level
             if q.next() >= share { continue }
@@ -104,6 +104,6 @@ struct Species {
     }
     func vineKind() -> ObjectKind { ObjectKind(lods: [mesh(share: 1, shaped: true, sides: 9, vinesOnly: true), mesh(share: 1, shaped: false, sides: 9, vinesOnly: true)], ends: [20, 92]) }
     func kind(_ ends: [Float], card: Bool, solid: Bool = true) -> ObjectKind {
-        ObjectKind(lods: [mesh(share: 1, shaped: true, sides: 9), mesh(share: height < 6 ? 0.85 : 0.80, shaped: false, sides: 6), mesh(share: height < 6 ? 0.68 : 0.56, shaped: false, sides: 4, twigs: height > 25)], ends: ends, card: card, trunk: solid ? height * trunk * 1.25 + 0.03 : 0, canopy: card ? height * 0.42 : 0)
+        ObjectKind(lods: [mesh(share: 1, shaped: true, sides: 9), mesh(share: height < 6 ? 0.85 : 0.80, shaped: false, sides: 6), mesh(share: height < 6 ? 0.68 : 0.56, shaped: false, sides: 4, twigs: height > 25)] + (height < 6 ? [mesh(share: 0.42, shaped: false, sides: 3)] : []), ends: ends, card: card, trunk: solid ? height * trunk * 1.25 + 0.03 : 0, canopy: card ? height * 0.42 : 0)
     }
 }

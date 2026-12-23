@@ -76,6 +76,9 @@ Run each command from the `concepts` folder, after
 - `walk shimmer` measures the flicker of distant water.
 - `walk trees` looks at the same trees from 14 to 420 metres away, and makes sure that
   their brightness stays the same.
+- `walk cost` measures how much time each part of the picture takes, and lists the objects
+  with the most triangles. It hides most of the effect of other programs, so it is the best
+  way to compare two versions. `walk cost total` measures only the whole picture.
 - `walk creek` makes sure that the water of the creek is level from bank to bank and
   that its ripples move downstream.
 - `walk animals` takes a close picture of each animal.

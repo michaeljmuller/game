@@ -2,7 +2,7 @@ import simd
 
 /// A fern of arching fronds. Every frond has a stem, leaflets on both sides of it, and small rounded lobes along each
 /// leaflet, all attached to each other. The detail levels share their fronds: 0 has every lobe, 1 has whole leaflets,
-/// 2 has half as many leaflets, each twice as wide.
+/// 2 has half as many leaflets, each twice as wide, and 3 draws each frond as one strip.
 func arcFern(size: Float, trunk: Float = 0, count: Int, seed: Int, level: Int) -> Mesh {
     var m = Mesh()
     let top = V3(trunk > 0 ? 0.12 * sinf(5.6) : 0, trunk, 0)
@@ -17,8 +17,17 @@ func arcFern(size: Float, trunk: Float = 0, count: Int, seed: Int, level: Int) -
         let from = top + out * (0.03 * size)
         func at(_ t: Float) -> V3 { from + out * (L * (t - 0.16 * t * t * rise)) + flat * (L * curl * t * t) + V3(0, L * (rise * t - (rise * 0.95 + 0.12) * t * t), 0) }
         let steps = level == 0 ? 12 : level == 1 ? 7 : 4
-        m.tube((0...steps).map { at(Float($0) / Float(steps)) }, (0...steps).map { 0.0065 * L * (1.08 - Float($0) / Float(steps)) }, level == 0 ? 5 : 3, .fern, dry ? 0.02 : 0.97)
+        if level < 3 { m.tube((0...steps).map { at(Float($0) / Float(steps)) }, (0...steps).map { 0.0065 * L * (1.08 - Float($0) / Float(steps)) }, level == 0 ? 5 : 3, .fern, dry ? 0.02 : 0.97) }
         let pairs = 24 + Int(L * 6), gap = L * 0.90 / Float(pairs)
+        if level == 3 {
+            // As wide as the leaflets reach, less the light that shows between them.
+            let k = UInt32(m.v.count), cuts: [Float] = [0.10, 0.22, 0.42, 0.68, 0.90]
+            for t in cuts { let w = 0.245 * L * min(1, 0.45 + 2.0 * (t - 0.10)) * powf(1 - t, 0.72) * 1.04, up = normalize(V3(0, 1, 0) + out * 0.3)
+                for g: Float in [-1, 0, 1] { m.v.append(Vertex(at(t) + flat * (w * g) - V3(0, abs(g) * w * 0.30, 0), normalize(up + flat * (g * 0.3)), .fern, shade)) } }
+            m.v.append(Vertex(at(1), V3(0, 1, 0), .fern, shade))
+            for q in 0..<UInt32(cuts.count - 1) { for h: UInt32 in [0, 1] { let a = k + q * 3 + h; m.i += [a, a + 1, a + 4, a, a + 4, a + 3] } }
+            let e = k + UInt32(cuts.count - 1) * 3; m.i += [e, e + 1, e + 3, e + 1, e + 2, e + 3]; continue
+        }
         for k in 0..<pairs { for g: Float in [-1, 1] {
             let j1 = r.next(), j2 = r.next(), j3 = r.next(), t = 0.10 + 0.90 * (Float(k) + (g > 0 ? 0.5 : 0) + 0.25 * (j1 - 0.5)) / Float(pairs)
             if t > 0.995 || (level == 2 && k % 2 == 1) { continue }
@@ -61,7 +70,7 @@ func arcFern(size: Float, trunk: Float = 0, count: Int, seed: Int, level: Int) -
 }
 func fernKind(size: Float, trunk: Float = 0, count: Int, seed: Int) -> ObjectKind {
     let near = 3.5 + 3 * size, mid = 15 + 12 * size
-    return ObjectKind(lods: (0..<3).map { arcFern(size: size, trunk: trunk, count: count, seed: seed, level: $0) }, ends: [near, mid, trunk > 0 ? 130 : 120], trunk: trunk > 0 ? 0.12 : 0)
+    return ObjectKind(lods: (0..<4).map { arcFern(size: size, trunk: trunk, count: count, seed: seed, level: $0) }, ends: [near, mid, trunk > 0 ? 62 : 26 + 14 * size, trunk > 0 ? 130 : 120], trunk: trunk > 0 ? 0.12 : 0)
 }
 
 /// A low tuft of soft, broad grass that hides the join between the forest floor and whatever stands on it.
