@@ -97,10 +97,4 @@ region:
 
 `--variation 1` draws only the first version of a picture.
 
-## Work together
-
-- Pull the latest version before each session.
-- Commit small changes often, with a short message that says what changed.
-- When a change affects a document, update the document in the same commit.
-- Follow the rules in CLAUDE.md. The game uses only original work, and nobody
-  writes story secrets in documents, commit messages or shared pictures.
+The vision to follow and the way to commit changes are in contributing.md.

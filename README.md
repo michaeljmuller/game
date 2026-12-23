@@ -11,5 +11,6 @@ no iPhone or iPad version yet.
 
 The game needs a Mac with Apple silicon and Xcode.
 
-To start, read docs/prerequisites.md, then docs/development.md. The list of all
-documents is in docs/README.md.
+To start, read docs/prerequisites.md, then docs/development.md. Before changing
+the game, read docs/contributing.md, which explains the vision to follow. The
+list of all documents is in docs/README.md.
