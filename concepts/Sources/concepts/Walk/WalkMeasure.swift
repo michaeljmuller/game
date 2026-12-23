@@ -135,7 +135,7 @@ func checkFooting() -> Bool {
 /// Lets the people walk for three minutes, and makes sure that planted feet stay still and on the sand, that legs
 /// do not stretch, and that nothing is in the way.
 func checkPeople(_ r: WalkRenderer, _ world: BeachWorld) -> Bool {
-    let away = V3(-90, 0, 0), all = r.people, w = Walker(world: world, ground: r.ground); var hits: [String: Int] = [:], slide: Float = 0, gap: Float = 0, deep: Float = 0, stretch: Float = 0, hit = 0, low: Float = 9, last = all.map(\.planted), rest: Float = 9, ankles = [V3.zero, .zero]
+    r.addModel(); let away = V3(-90, 0, 0), all = r.people, w = Walker(world: world, ground: r.ground); var hits: [String: Int] = [:], slide: Float = 0, gap: Float = 0, deep: Float = 0, stretch: Float = 0, hit = 0, low: Float = 9, last = all.map(\.planted), rest: Float = 9, ankles = [V3.zero, .zero]
     for _ in 0..<180 * 60 { for (k, p) in all.enumerated() {
         p.update(1 / 60, player: away); let now = p.planted
         for i in 0..<2 { if let a = now[i], let b = last[k][i] { slide = max(slide, length(a - b)) } }
@@ -155,7 +155,7 @@ func checkPeople(_ r: WalkRenderer, _ world: BeachWorld) -> Bool {
 
 /// Takes pictures of the person who stands on the beach, and of a whole step of the one who walks.
 func peoplePortraits(_ r: WalkRenderer) {
-    let only = Set(args.dropFirst(2)), p = r.people[1], away = V3(-60, 0, 0); guard let life = r.life else { return }
+    r.addModel(); let only = Set(args.dropFirst(2)), p = r.people[1], away = V3(-60, 0, 0); guard let life = r.life else { return }
     func shot(_ name: String, _ W: Int, _ H: Int, of q: Person, angle: Float, far: Float, from high: Float, at y: Float, side: Float = 0, fov: Float, move: Bool = false) {
         if !only.isEmpty && !only.contains(name) { return }
         let t = r.target(W, H); r.resize(W, H, scale: 1); r.cut()
@@ -172,6 +172,7 @@ func peoplePortraits(_ r: WalkRenderer) {
     shot("nose", 900, 900, of: p, angle: 0.55, far: 1.1, from: 1.62, at: 1.67, fov: 13); shot("nose-low", 900, 900, of: p, angle: -0.15, far: 1.1, from: 1.50, at: 1.66, fov: 13); shot("collar", 900, 900, of: p, angle: 0.3, far: 1.6, from: 1.62, at: 1.47, fov: 13)
     shot("chin", 1000, 1000, of: p, angle: 0.0, far: 1.8, from: 1.5, at: 1.60, fov: 14); shot("chin-side", 1000, 1000, of: p, angle: 0.8, far: 1.8, from: 1.5, at: 1.60, fov: 14)
     shot("hand", 900, 900, of: p, angle: -0.9, far: 1.1, from: 1.15, at: 0.86, side: 0.25, fov: 24); shot("feet", 1200, 800, of: p, angle: 0.5, far: 1.3, from: 0.9, at: 0.06, fov: 24)
+    for (n, far) in [(0, Float(6.5)), (1, 7.5), (2, 21), (3, 23)] { shot("far\(n)", 500, 900, of: p, angle: 2.75, far: far, from: 1.6, at: 0.9, fov: 13.5 * 7 / far); shot("far-front\(n)", 500, 900, of: p, angle: 0.3, far: far, from: 1.6, at: 0.9, fov: 13.5 * 7 / far) }
     shot("sleeve", 900, 900, of: p, angle: 0.9, far: 1.6, from: 1.5, at: 1.33, side: 0.12, fov: 22); shot("sleeve-back", 900, 900, of: p, angle: 2.4, far: 1.6, from: 1.5, at: 1.33, side: 0.12, fov: 22)
     shot("pocket", 900, 900, of: p, angle: 0.9, far: 1.6, from: 1.0, at: 0.70, side: 0.1, fov: 20); shot("calves", 900, 900, of: p, angle: 2.5, far: 1.8, from: 0.6, at: 0.32, fov: 22)
     shot("lap", 900, 900, of: p, angle: 0, far: 2.2, from: 1.0, at: 0.78, fov: 20); shot("lap-side", 900, 900, of: p, angle: 0.6, far: 2.2, from: 1.0, at: 0.78, fov: 20); shot("shins", 900, 900, of: p, angle: 1.4, far: 1.8, from: 0.6, at: 0.32, fov: 22)

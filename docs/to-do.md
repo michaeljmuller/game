@@ -24,8 +24,7 @@ in order of priority. The long-term order of work is in design.md.
 
 ## People
 
-- Two copies of one man are on the beach, as a first test. One walks along the water and
-  the other stands near the start. They look at a player who is close.
+- One man walks along the water, as a first test. He looks at a player who is close.
 - Rough ground makes a walk uneven, but nobody walks in the forest or on rocks yet.
 - The models are needed as bodies for the players in multiplayer. Mike has not decided
   whether they are also characters in the game.

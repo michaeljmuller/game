@@ -172,7 +172,8 @@ enum PersonShape {
     /// The shirt is open above this height, and this wide on each side of the middle. The shader has the same line.
     static let opens: Float = 1.337
     static func gap(_ y: Float) -> Float { 0.36 * max(0, y - opens) }
-    static func shirt(_ p: V3) -> Float {
+    /// Far away the grid is coarser than cloth is thick, and a thin hem would break into teeth. So `solid` clothes are not hollow.
+    static func shirt(_ p: V3, solid: Bool = false) -> Float {
         let q = V3(p.x, p.y, abs(p.z)), way = normalize(elbow - shoulder), end: Float = 0.225
         var d = trunk.far(p)
         let t = dot(q - shoulder, way)
@@ -189,7 +190,7 @@ enum PersonShape {
         // The seam around the arm: a shallow groove, with the sleeve slightly higher than the shirt
         let off = q.z - armhole(q.y), sewn = smooth(1.335, 1.365, q.y)
         d += sewn * (0.0016 * expf(-off * off / 0.000016) - 0.0014 * smooth(0, 0.008, off) * smooth(0.060, 0.020, off))
-        d = both(d, -max(sleeve + 0.0075, end - 0.045 - t, 0.004 - body)); d = both(d, -max(body + 0.0075, p.y - hem - 0.045))
+        if !solid { d = both(d, -max(sleeve + 0.0075, end - 0.045 - t, 0.004 - body)); d = both(d, -max(body + 0.0075, p.y - hem - 0.045)) }
         d = both(d, -max(length(V2(p.x + 0.014, p.z)) - 0.0625, 1.470 - p.y))
         d = both(d, p.y - 1.487)                  // the collar covers this edge
         // The top button is undone. The edges of the cloth lift a little and fall open.
@@ -199,7 +200,7 @@ enum PersonShape {
     }
     /// How far from the middle the sleeve is sewn on, at a height. The shader has the same line.
     static func armhole(_ y: Float) -> Float { 0.158 - 0.014 * sinf(.pi * max(0, min(1, (y - 1.335) / 0.150))) }
-    static func collar(_ P: V3) -> Float {
+    static func collar(_ P: V3, thick: Float = 1) -> Float {
         // A low band around the neck. The collar folds over it, lies on the shoulders and chest, and falls open in front.
         let x = P.x + 0.014, z = abs(P.z), R = (x * x + z * z).squareRoot(), a = atan2f(z, x)       // 0 in front, pi behind
         let top = 1.500 + 0.036 * smooth(0.5, 2.5, a), drop = 0.044 + 0.022 * smooth(1.15, 0.55, a) + 0.021 * smooth(1.3, 2.3, a)
@@ -209,11 +210,11 @@ enum PersonShape {
             let free = 0.0655 + flare + 0.034 * powf(max(0, (top - y) / drop), 0.75); return mix(both(free, under, 0.010), free, smooth(1.482, 1.506, y))
         }
         let slope = out(P.y), steep = (out(P.y - 0.002) - out(P.y + 0.002)) / 0.004
-        var d = both(abs(R - slope) / (1 + steep * steep).squareRoot() - 0.0028, both(P.y - top, top - drop - P.y)); d = both(d, 0.043 + 0.46 * max(0, top - P.y) - z - (x < 0 ? 1 : 0))
-        return melt(d, max(abs(R - 0.0625 - flare * smooth(1.470, top, P.y)) - 0.0025, max(P.y - top + 0.002, 1.47 - P.y, 0.054 - z - (x < 0 ? 1 : 0))), 0.004)
+        var d = both(abs(R - slope) / (1 + steep * steep).squareRoot() - 0.0028 * thick, both(P.y - top, top - drop - P.y)); d = both(d, 0.043 + 0.46 * max(0, top - P.y) - z - (x < 0 ? 1 : 0))
+        return melt(d, max(abs(R - 0.0625 - flare * smooth(1.470, top, P.y)) - 0.0025 * thick, max(P.y - top + 0.002, 1.47 - P.y, 0.054 - z - (x < 0 ? 1 : 0))), 0.004)
     }
     static let seat = Stack(k: [(0.700, -0.004, 0.104, 0.176), (0.800, -0.004, 0.112, 0.176), (0.88, -0.006, 0.118, 0.168), (0.96, -0.004, 0.108, 0.154), (1.045, 0, 0.096, 0.146)])
-    static func shorts(_ p: V3) -> Float {
+    static func shorts(_ p: V3, solid: Bool = false) -> Float {
         let q = V3(p.x, p.y, abs(p.z)), hem: Float = 0.535, top = V3(-0.002, 0.88, 0.088), low = V3(0.008, 0.50, 0.102)
         var d = both(seat.far(p), 0.790 - p.y, 0.080)
         d = melt(d, melt(ball(q, V3(-0.044, 0.890, 0.072), V3(0.076, 0.080, 0.076)), ball(p, V3(0.02, 0.86, 0), V3(0.085, 0.06, 0.07)), 0.03), 0.04)
@@ -232,7 +233,7 @@ enum PersonShape {
         func patch(_ w: Float, _ h: Float, _ at: Float, _ edge: Float) -> Float { let a = V2(abs(u) - w + 0.010, abs(v - at) - h + 0.010); return smooth(0.0005, -edge, length(simd_max(a, .zero)) + min(max(a.x, a.y), 0) - 0.010) }
         let full = 0.0042 + 0.0050 * smooth(0.05, -0.045, v) * smooth(0.066, 0.02, abs(u)) + 0.0016 * noise(V3(u * 28, v * 22, 5))
         d -= max(full * patch(0.064, 0.076, 0, 0.0070), (0.0082 + 0.0012 * noise(V3(u * 30, v * 30, 9))) * patch(0.067, 0.0235, 0.0570 + 1.5 * u * u, 0.0075))
-        return both(d, -max(cloth, apart + 0.0075, p.y - hem - 0.05))
+        return solid ? d : both(d, -max(cloth, apart + 0.0075, p.y - hem - 0.05))
     }
     static func soles(_ p: V3) -> Float {
         let c = ankle.z, x = p.x, q = V3(x, 0, p.z), wide = limb(q, V3(-0.048, 0, c), V3(0.118, 0, c + 0.005), 0.038, 0.053), tip = limb(q, V3(0.118, 0, c + 0.005), V3(0.160, 0, c - 0.006), 0.053, 0.044)
@@ -317,9 +318,9 @@ enum PersonShape {
             let z = abs(p.z), t = dot(V3(p.x, p.y, z) - shoulder, armway), w = smooth(-0.045, 0.085, t) * smooth(-0.014, 0.014, trunk.far(p) - sleeve(V3(p.x, p.y, z))) * smooth(0.250, 0.230, t)       // the side of the shirt does not follow the arm
             return w > 0.001 ? (p.z > 0 ? .armR : .armL, .chest, w) : (.chest, .hips, smooth(1.00, 1.22, p.y))
         }
-        add(bind(skin(V3(-0.17, 0.855, -0.36), V3(0.17, 1.545, 0.36), 0.0044 * rough, .shirt, shirt), shirtBones))
-        add(bind(skin(V3(-0.14, 1.42, -0.16), V3(0.13, 1.55, 0.16), 0.0019 * rough, .shirt, collar), { _ in (.chest, .chest, 1) }))
-        add(bind(skin(V3(-0.17, 0.525, -0.235), V3(0.15, 1.055, 0.235), 0.0042 * rough, .shorts, shorts), { p in let side = smooth(0.875, 0.72, p.y) * max(smooth(0.76, 0.72, p.y), smooth(0, 0.06, abs(p.z))); return (p.z > 0 ? .thighR : .thighL, .hips, side) }))
+        add(bind(skin(V3(-0.17, 0.855, -0.36), V3(0.17, 1.545, 0.36), 0.0044 * rough, .shirt, { shirt($0, solid: rough > 1) }), shirtBones))
+        add(bind(skin(V3(-0.14, 1.42, -0.16), V3(0.13, 1.55, 0.16), 0.0019 * rough, .shirt, { collar($0, thick: max(1, 0.75 * rough)) }), { _ in (.chest, .chest, 1) }))
+        add(bind(skin(V3(-0.17, 0.525, -0.235), V3(0.15, 1.055, 0.235), 0.0042 * rough, .shorts, { shorts($0, solid: rough > 1) }), { p in let side = smooth(0.875, 0.72, p.y) * max(smooth(0.76, 0.72, p.y), smooth(0, 0.06, abs(p.z))); return (p.z > 0 ? .thighR : .thighL, .hips, side) }))
         pair(bind(skin(V3(-0.10, -0.028, 0.03), V3(0.225, 0.016, 0.17), 0.0028 * rough, .sole, soles), footBones))
         pair(bind(skin(V3(-0.11, -0.004, 0.03), V3(0.15, 0.115, 0.17), 0.0020 * min(rough, 1.6), .leather, straps), footBones))
         // Eyes, buttons and the hat are simple round shapes.

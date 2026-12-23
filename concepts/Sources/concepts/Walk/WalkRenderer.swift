@@ -385,11 +385,13 @@ final class WalkRenderer {
         obstacles = Obstacles(world: world, ground: { [unowned self] in self.ground($0) }) { q in q.y > -66 && q.y < 0 && abs(q.x - Person.shoreline(q.y, 3.6).x) < 8 }
         noGo = obstacles.wider(0.45)
     }
-    /// One walks up and down the beach. The other stands near the start, to look at.
+    /// A man walks up and down the beach.
     lazy var people: [Person] = {
-        let g: (V2) -> Float = { [unowned self] in self.ground($0) }, home = V2(1.6, -5.5)
-        return [Person(.stroll(from: -9, to: -58, inland: 3.6), at: Person.shoreline(-20, 3.6), yaw: .pi / 2, seed: 5, footing: { Footing.at($0, ground: g) }, blocked: { [unowned self] in self.noGo.contains($0) || g($0) < 0.05 }, ground: g), Person(.stand, at: home, yaw: atan2f(home.y, -home.x), seed: 8, ground: g)]
+        let g: (V2) -> Float = { [unowned self] in self.ground($0) }
+        return [Person(.stroll(from: -9, to: -58, inland: 3.6), at: Person.shoreline(-20, 3.6), yaw: .pi / 2, seed: 5, footing: { Footing.at($0, ground: g) }, blocked: { [unowned self] in self.noGo.contains($0) || g($0) < 0.05 }, ground: g)]
     }()
+    /// Someone who stands near the start. Only the checks and test pictures use this person, not the game.
+    func addModel() { let home = V2(1.6, -5.5); people.append(Person(.stand, at: home, yaw: atan2f(home.y, -home.x), seed: 8, ground: { [unowned self] in self.ground($0) })) }
     private struct PersonVertex { var p, n: MTLPackedFloat3; var aux: Float; var bones: SIMD4<UInt8> }
     private var personMesh: [(start: Int, count: Int, base: Int)] = [], personV: MTLBuffer!, personI: MTLBuffer!, personBufs: [MTLBuffer] = []
     private static let personStride = (Bone.allCases.count * 2 + 1) * 64
