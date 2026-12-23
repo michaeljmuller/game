@@ -23,7 +23,7 @@ constexpr sampler shadowS(filter::linear, address::clamp_to_edge, compare_func::
 constant bool FADING [[function_constant(0)]];
 constant bool CUT [[function_constant(1)]];          // the mesh includes pictures of twigs, with see-through gaps
 constexpr sampler leafS(filter::linear, mip_filter::linear, address::clamp_to_edge, max_anisotropy(4));
-static int twigOf(float aux) { return int(aux) - 27; }
+static int twigOf(float aux) { return aux >= 32 ? -1 : int(aux) - 27; }
 static float2 twigUV(float3 n) { int c = int(length(n) + 0.5) - 1; return float2(c % 3, 2 - c / 3) * 0.5; }
 static bool gap(texture2d_array<float> t, float2 uv, int layer, thread float4 &c) {
     float2 a = dfdx(uv), b = dfdy(uv); float size = 0.5 * log2(max(max(dot(a, a), dot(b, b)), 1e-12) * 1048576.0);
@@ -253,7 +253,7 @@ static float brook(float2 c, float T) {
 }
 fragment Pixel groundFragment(GroundOut in [[stage_in]], constant Frame &F [[buffer(0)]], constant Uniforms &U [[buffer(1)]],
                               texture2d<float> nearN [[texture(2)]], texture2d<float> farN [[texture(3)]], texture2d<float> sky [[texture(4)]],
-                              depth2d_array<float> S [[texture(5)]], texture2d<float> canopy [[texture(6)]], texture2d<float> course [[texture(9)]]) {
+                              depth2d_array<float> S [[texture(5)]], texture2d<float> canopy [[texture(6)]], texture2d<float> course [[texture(9)]], texture2d<float> contact [[texture(10)]]) {
     float3 p = in.wp, v = p - F.eye.xyz; float dist = length(v); v /= dist;
     bool close = inPatch(p.xz, F.patchBox);
     float4 t = close ? nearN.sample(linClamp, (p.xz - F.patchBox.xy) * F.patchBox.z) : farN.sample(linClamp, (p.xz - F.farBox.xy) * F.farBox.z);
@@ -285,13 +285,15 @@ fragment Pixel groundFragment(GroundOut in [[stage_in]], constant Frame &F [[buf
             s.albedo += flow * fine * 0.16 * smoothstep(0.55, 0.95, crest);
         }
     }
-    float sh = shadowAt(p, n, F, S, in.pos.xy);
+    float touch = close && dist < 160 ? contact.sample(linClamp, (p.xz - F.patchBox.xy) * F.patchBox.z).r * smoothstep(160.0, 90.0, dist) : 0;
+    s.albedo *= 1 - 0.30 * touch;       // damp soil and dead leaves collect against things
+    float sh = shadowAt(p, n, F, S, in.pos.xy) * (1 - 0.35 * touch);
     if (max(abs(p.x - F.eye.x), abs(p.z - F.eye.z)) > F.cascade.w * 0.9) sh = 1 - 0.75 * shut;
     if (p.y < 0) {
         float keep = saturate(1.3 - 9 * max(length(dfdx(p.xz)), length(dfdy(p.xz)))) * smoothstep(90.0, 40.0, dist);
         if (keep > 0) sh *= mix(1.0, 0.45 + 0.55 * caustic(p.xz + 0.12 * float2(sin(F.eye.w * 0.9 + p.z), cos(F.eye.w * 0.7 + p.x)) + F.eye.w * 0.05), keep);
     }
-    Pixel o; o.color = float4(haze(light(s, p, n, v, sh, 1 - 0.80 * shut, U, sky), p, F, sky), 1);
+    Pixel o; o.color = float4(haze(light(s, p, n, v, sh, (1 - 0.80 * shut) * (1 - 0.80 * touch), U, sky), p, F, sky), 1);
     o.motion = motionOf(in.cur, in.old, F); return o;
 }
 
@@ -308,13 +310,15 @@ static float3 breeze(float3 p, float3 lp, float aux, Placed o, float T, thread f
     // Boughs move together, and each leaf trembles on its own.
     float3 c = lp * o.scale; float size = pow(saturate(h / 7), 1.35), bough = 0.062 * size * g;      // near the ground there is little wind
     d += bough * float3(sin(T * 1.9 + dot(c, float3(0.8, 0.6, 1.0))), 0.7 * sin(T * 2.3 + dot(c, float3(1.0, 0.5, 0.7)) + 1), sin(T * 1.7 + dot(c, float3(0.6, 0.9, 0.8)) + 2));
+    // A stem and the leaflets on it have different shades. Timing by position keeps them together.
+    if (mat == 10 || mat == 32) f = dot(c, float3(2.3, 1.7, 2.9));
     twist = saturate(0.10 + h / 3.5) * g * float3(sin(T * 6.1 + f), sin(T * 5.0 + f * 1.7), sin(T * 6.9 + f * 0.6));
-    return d + twist * (mat == 10 ? 0.012 : 0.016);
+    return d + twist * (mat == 10 || mat == 32 ? 0.012 : 0.016);
 }
 vertex ObjOut objVertex(uint vid [[vertex_id]], uint iid [[instance_id]], constant Frame &F [[buffer(0)]], device const Vtx *V [[buffer(1)]],
                         device const Placed *P [[buffer(2)]], device const uint *ids [[buffer(3)]]) {
     Vtx v = V[vid]; Placed p = P[idOf(ids[iid])]; float3 tw, tw0;
-    ObjOut o; o.fade = fadeOf(ids[iid]); o.lp = float3(v.p); o.uv = v.aux >= 27 ? twigUV(float3(v.n)) : 0; o.n = normalize(turn(float3(v.n), p.angle)); o.aux = v.aux; o.shade = p.shade; o.base = p.pos.y;
+    ObjOut o; o.fade = fadeOf(ids[iid]); o.lp = float3(v.p); o.uv = twigOf(v.aux) >= 0 ? twigUV(float3(v.n)) : 0; o.n = normalize(turn(float3(v.n), p.angle)); o.aux = v.aux; o.shade = p.shade; o.base = p.pos.y;
     float3 w = turn(float3(v.p), p.angle) * p.scale + float3(p.pos);
     o.wp = w + breeze(w, o.lp, v.aux, p, F.eye.w, tw); o.n += tw * 0.16;       // trembling leaves catch the light
     float3 b = w + breeze(w, o.lp, v.aux, p, F.prev.w, tw0);
@@ -327,8 +331,10 @@ static void objLook(int mat, float shade, float inst, float3 lp, float3 p, float
     switch (mat) {
     case 3: s.albedo = float3(0.15, 0.105, 0.072) * (0.7 + 0.8 * fbm(lp * float3(22, 3, 22), 3)); if (dist < 40) s.n = bump(p, n, 14, 0.5 * saturate(2 - dist / 20), 2); break;
     case 5: {
-        rockLook(p + inst * 50, s, dist, 4.0); s.albedo *= float3(1.9, 1.75, 1.5);
-        float grown = smoothstep(2.6, 5.2, p.y + 1.6 * fbm(p * 0.9 + inst * 9, 3)), moss = grown > 0 ? grown * smoothstep(0.0, 0.42, fbm(p * 1.6, 4) + 0.30 * n.y - 0.15 * (1 - grown)) : 0;
+        rockLook(p + inst * 50, s, dist, 4.0); 
+        float grown = smoothstep(2.6, 5.2, p.y + 1.6 * fbm(p * 0.9 + inst * 9, 3));
+        s.albedo *= mix(float3(1.9, 1.75, 1.5), float3(1.05, 1.05, 0.95), grown);      // bleached on the beach, damp in the forest
+        float moss = grown > 0 ? grown * smoothstep(0.0, 0.42, fbm(p * 1.6, 4) + 0.30 * n.y - 0.15 * (1 - grown)) : 0;
         float lichen = smoothstep(0.16, 0.30, fbm(p * 5.2 + inst * 31, 4)) * smoothstep(0.5, 1.3, p.y) * smoothstep(-0.2, 0.5, n.y);
         s.albedo = mix(s.albedo, float3(0.52, 0.50, 0.40), lichen * 0.45);
         s.albedo = mix(s.albedo, float3(0.10, 0.17, 0.03) * (0.8 + 0.6 * vnoise(p * 30)), moss * 0.85);
@@ -349,6 +355,7 @@ static void objLook(int mat, float shade, float inst, float3 lp, float3 p, float
     case 23: { float g = fbm(lp * 5, 3), low = smoothstep(-0.35, 0.5, n.y); s.albedo = mix(float3(0.33, 0.29, 0.25), float3(0.70, 0.67, 0.62), saturate(0.42 + 0.7 * g + 0.25 * low)); if (dist < 30) s.n = bump(lp, n, 38, 0.16 * saturate(2 - dist / 15), 2); break; }
     case 24: s.albedo = mix(float3(0.075, 0.055, 0.018), float3(0.17, 0.12, 0.030), shade); s.translucent = 0.35; s.gloss = 0.9; s.rough = 0.2; break;
     case 26: s.albedo = shade > 0.95 ? float3(0.46, 0.37, 0.045) : mix(float3(0.030, 0.105, 0.010), float3(0.190, 0.350, 0.036), shade) * (0.85 + 0.3 * fract(inst * 7.31)); s.translucent = 0.55; s.gloss = mix(0.5, 1.0, smoothstep(80.0, 25.0, dist)); s.rough = 0.26; break;
+    case 32: s.albedo = shade < 0.05 ? float3(0.17, 0.115, 0.055) : shade > 0.95 ? float3(0.150, 0.165, 0.045) : mix(float3(0.030, 0.100, 0.014), float3(0.185, 0.310, 0.045), shade) * mix(float3(1), leafTint(inst), 0.6); s.translucent = 0.7; s.gloss = mix(0.0, 0.35, smoothstep(30.0, 10.0, dist)); s.rough = 0.45; break;
     case 25: {      // rotting bark under moss
         float fine = saturate(1.6 - dist / 5);
         if (shade > 0.47) {      // broken wood: shade is the distance from the heart
@@ -388,12 +395,12 @@ fragment Pixel objFragment(ObjOut in [[stage_in]], constant Frame &F [[buffer(0)
     } else objLook(mat, fract(in.aux) / 0.98, in.shade, in.lp, p, n, dist, s);
     float seat = 1;
     float near = smoothstep(70.0, 40.0, dist);
-    if (dist < 70 && p.y < 4.5 && (mat == 5 || mat == 22 || mat == 23 || mat == 26) && inPatch(p.xz, F.patchBox)) {
+    if (dist < 70 && (mat == 5 || mat == 22 || mat == 23 || mat == 25 || mat == 26) && inPatch(p.xz, F.patchBox)) {
         // Things on the beach sit in the sand: it drifts up against them, and little light reaches the join.
         float up = p.y - nearN.sample(linClamp, (p.xz - F.patchBox.xy) * F.patchBox.z).z; seat = mix(0.42, 1.0, smoothstep(0.0, mat == 26 ? 0.45 : 0.16, up));
         if (mat == 5 || mat == 23) {
             // Only where the ground itself is sand. In grass, damp soil and moss creep up the foot instead.
-            float sandy = smoothstep(3.7, 2.7, p.y - fbm(p * 0.02, 4) * 2) * smoothstep(0.9, 1.7, trailDist(p.xz)), join = smoothstep(0.075, 0.015, up + 0.05 * vnoise(p * 5) + 0.02 * vnoise(p * 23)) * smoothstep(0.1, 0.4, p.y), drift = join * smoothstep(0.55, 0.9, sandy);
+            float sandy = smoothstep(3.7, 2.7, p.y - fbm(p * 0.02, 4) * 2) * smoothstep(0.9, 1.7, trailDist(p.xz)), join = smoothstep(mix(0.13, 0.075, smoothstep(0.55, 0.9, sandy)), 0.015, up + 0.06 * vnoise(p * 6) + 0.03 * vnoise(p * 23)) * smoothstep(0.1, 0.4, p.y), drift = join * smoothstep(0.55, 0.9, sandy);
             s.albedo = mix(s.albedo, mix(float3(0.060, 0.055, 0.028), float3(0.045, 0.095, 0.018), saturate(0.5 + vnoise(p * 7))), join * (1 - smoothstep(0.55, 0.9, sandy)) * 0.75); s.albedo = mix(s.albedo, paleSand(p) * 0.95, drift); s.n = normalize(mix(s.n, float3(0, 1, 0), drift * 0.7)); seat = mix(seat, 1.0, drift); }
     }
     seat = mix(1.0, seat, near);
@@ -402,7 +409,7 @@ fragment Pixel objFragment(ObjOut in [[stage_in]], constant Frame &F [[buffer(0)
     // Tree leaves shade each other equally at every distance, so a tree does not darken as you walk up to it.
     float sh = twig >= 0 ? shadowAt(p, U.keyDir.xyz, F, S, in.pos.xy, mix(0.04, LEAF_LIFT, smoothstep(3.0, 14.0, dist))) : shadowAt(p, s.translucent > 0 ? U.keyDir.xyz * 0.4 : n, F, S, in.pos.xy);
     // Leaves deep inside a crown get less sky.
-    float inner = mat == 26 ? 0.40 + 0.60 * smoothstep(0.0, 0.45, fract(in.aux)) : mat == 9 || mat >= 27 ? 0.55 + 0.45 * smoothstep(-0.2, 0.9, s.n.y * 0.5 + fract(in.aux)) : 1.0;
+    float inner = mat == 26 ? 0.40 + 0.60 * smoothstep(0.0, 0.45, fract(in.aux)) : mat == 32 ? 0.50 + 0.50 * smoothstep(0.05, 0.60, fract(in.aux)) : mat == 9 || mat >= 27 ? 0.55 + 0.45 * smoothstep(-0.2, 0.9, s.n.y * 0.5 + fract(in.aux)) : 1.0;
     if (max(abs(p.x - F.eye.x), abs(p.z - F.eye.z)) > F.cascade.w * 0.9) sh = (1 - 0.8 * shut) * mix(0.35, 1.0, inner);
     Pixel o; o.color = float4(haze(light(s, p, n, v, sh, (1 - 0.80 * shut) * inner * seat, U, sky), p, F, sky), 1);
     o.motion = motionOf(in.cur, in.old, F); return o;
@@ -413,7 +420,7 @@ vertex ShadowOut shadowVertex(uint vid [[vertex_id]], uint iid [[instance_id]], 
                               device const Placed *P [[buffer(2)]], device const uint *ids [[buffer(3)]], constant float &time [[buffer(4)]]) {
     Vtx v = V[vid]; Placed p = P[idOf(ids[iid])]; float3 tw;
     float3 w = turn(float3(v.p), p.angle) * p.scale + float3(p.pos);
-    return { M * float4(w + breeze(w, float3(v.p), v.aux, p, time, tw), 1), v.aux >= 27 ? twigUV(float3(v.n)) : 0, twigOf(v.aux) };
+    return { M * float4(w + breeze(w, float3(v.p), v.aux, p, time, tw), 1), twigOf(v.aux) >= 0 ? twigUV(float3(v.n)) : 0, twigOf(v.aux) };
 }
 
 // ---------- flat stand-ins for distant trees ----------
@@ -421,7 +428,7 @@ vertex ShadowOut shadowVertex(uint vid [[vertex_id]], uint iid [[instance_id]], 
 struct BakeOut { float4 pos [[position]]; float3 n, lp; float aux [[flat]]; float2 uv; };
 struct BakeView { float4x4 m; float4 info; };
 vertex BakeOut bakeVertex(uint vid [[vertex_id]], constant BakeView &B [[buffer(0)]], device const Vtx *V [[buffer(1)]]) {
-    Vtx v = V[vid]; return { B.m * float4(float3(v.p), 1), normalize(float3(v.n)), float3(v.p), v.aux, v.aux >= 27 ? twigUV(float3(v.n)) : 0 };
+    Vtx v = V[vid]; return { B.m * float4(float3(v.p), 1), normalize(float3(v.n)), float3(v.p), v.aux, twigOf(v.aux) >= 0 ? twigUV(float3(v.n)) : 0 };
 }
 struct BakePixel { float4 color [[color(0)]]; float4 normal [[color(1)]]; };
 fragment BakePixel bakeFragment(BakeOut in [[stage_in]], bool front [[front_facing]], constant BakeView &B [[buffer(0)]],
@@ -514,7 +521,9 @@ fragment Pixel seaFragment(SeaOut in [[stage_in]], constant Frame &F [[buffer(0)
     float2 uv = in.pos.xy / F.size.xy; float zHere = in.pos.z, zScene = depth.read(uint2(in.pos.xy));
     if (zScene > zHere) { discard_fragment(); return { float4(0), float2(0) }; }     // without the return, hidden water still costs time
     float3 p = in.wp, v = p - F.eye.xyz; float dist = length(v); v /= dist; float T = F.eye.w; bool above = v.y < 0;
-    float h = inPatch(p.xz, F.patchBox) ? nearN.sample(bilinear, (p.xz - F.patchBox.xy) * F.patchBox.z, level(0)).z : farN.sample(bilinear, (p.xz - F.farBox.xy) * F.farBox.z, level(0)).z;
+    float4 bed4 = inPatch(p.xz, F.patchBox) ? nearN.sample(bilinear, (p.xz - F.patchBox.xy) * F.patchBox.z, level(0)) : float4(0);
+    float creek = smoothstep(0.02, 0.35, bed4.w);        // the stream runs out here
+    float h = inPatch(p.xz, F.patchBox) ? bed4.z : farN.sample(bilinear, (p.xz - F.farBox.xy) * F.farBox.z, level(0)).z;
     float deep = max(p.y - h, 0.0), calm = mix(0.35, 1.0, smoothstep(0.3, 5.0, deep));
     float2 w = p.xz, q = w + 0.5 * vnoise(float3(w * 0.21, 9 + T * 0.10)), sl = 0; float lost = 0;
     for (int i = 0; i < 6; i++) {
@@ -568,8 +577,12 @@ fragment Pixel seaFragment(SeaOut in [[stage_in]], constant Frame &F [[buffer(0)
     float line = max(smoothstep(0.060, 0.02, edge), 0.42 * smoothstep(0.035, 0.0, abs(edge - 0.19)));
     float2 fw = w + float2(0.10 * sin(T * 0.62), 0); float lace = 1 - abs(vnoise(float3(fw * 4.5 + 0.6 * vnoise(float3(fw * 3, 2)), 6 + T * 0.12)));
     float foam = line * mix(0.35, smoothstep(0.74, 1.02, lace + 0.45 * line - 0.12), saturate(1.6 - footprint * 8));
+    // Up close, foam is a net of small bubbles that lets the water show through. Running water carries most of it away.
+    float froth = saturate(1.4 - footprint * 45);
+    if (foam > 0 && froth > 0) foam *= mix(1.0, 0.25 + 0.75 * smoothstep(-0.25, 0.40, vnoise(float3(fw * 17, 3 + T * 0.35)) + 0.7 * vnoise(float3(fw * 43, 8 + T * 0.5))), froth);
+    foam *= 1 - 0.85 * creek;
     c = mix(c, float3(0.90, 0.93, 0.94) * (U.keyColor.rgb * U.keyDir.y * sh + skyLight(float3(0, 1, 0), U, sky)), foam);
-    c = mix(under, c, smoothstep(0.0, 0.025, deep));            // no hard line where the water ends
+    c = mix(under, c, smoothstep(0.0, mix(0.025, 0.16, creek), deep));            // no hard line where the water ends
     Pixel o; o.color = float4(haze(c, p, F, sky), 1); o.motion = motionOf(in.cur, in.old, F); return o;
 }
 kernel void shrink(texture2d<float> src [[texture(0)]], texture2d<float, access::write> out [[texture(1)]], uint2 g [[thread_position_in_grid]]) {

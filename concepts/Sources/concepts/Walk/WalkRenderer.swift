@@ -37,7 +37,7 @@ final class WalkRenderer {
     private struct Slot { var start: UInt32, count: UInt32, base: Int32, capacity: Int, card: Bool, cut: Bool }
     private var slots: [Slot] = [], slotBase: [UInt32] = []
     private var argBufs: [MTLBuffer] = [], idBuf: MTLBuffer!
-    private var nearH: MTLTexture!, farH: MTLTexture!, nearN: MTLTexture!, farN: MTLTexture!, course: MTLTexture!, sky: MTLTexture!, canopy: MTLTexture!
+    private var nearH: MTLTexture!, farH: MTLTexture!, nearN: MTLTexture!, farN: MTLTexture!, course: MTLTexture!, contact: MTLTexture!, sky: MTLTexture!, canopy: MTLTexture!
     private var twigs: MTLTexture!, twigNormals: MTLTexture!
     private var cards: MTLTexture!, cardNormals: MTLTexture!, shadowMap: MTLTexture!
     private let depthOn: MTLDepthStencilState, depthSky: MTLDepthStencilState, depthOff: MTLDepthStencilState, depthShadow: MTLDepthStencilState
@@ -193,7 +193,7 @@ final class WalkRenderer {
 
     private func loadObjects(_ world: BeachWorld) {
         let src = world.kinds
-        for n in ["shrubs", "trees", "mounds", "beach trees"] { for (k, i) in world.groups[n]!.enumerated() where src[i]!.lods.count > 2 { detail.append(("\(n) \(k + 1)", src[i]!.lods)) } }
+        for n in ["shrubs", "trees", "mounds", "beach trees", "ferns", "tree ferns"] { for (k, i) in world.groups[n]!.enumerated() where src[i]!.lods.count > 2 { detail.append(("\(n) \(k + 1)", src[i]!.lods)) } }
         var meshes: [Mesh] = [], kinds: [KindData] = [], kindOf: [Int: Int] = [:], layers: [UInt32] = [], cardKinds: [(Int, Mesh)] = []
         var counts = [Int: Int](); for p in world.place { counts[p.mesh, default: 0] += 1 }
         var quad = Mesh()
@@ -234,7 +234,7 @@ final class WalkRenderer {
         layerBuf = dev.makeBuffer(bytes: layers, length: layers.count * 4)!
         bakeTwigs(stride: stride)
         bakeCards(cardKinds.map { (kinds[$0.0], $0.1) }, stride: stride)
-        bakeCanopy(world)
+        bakeCanopy(world); bakeContact(world)
         print("  \(ni / 3 / 1000)k unique triangles, \(data.count) objects, \(slots.count) kinds and detail levels")
     }
 
@@ -317,6 +317,33 @@ final class WalkRenderer {
         let b = c.map { UInt8(255 * (1 - expf(-$0 * 1.3))) }; shadeMap = b
         canopy = texture(N, N, .r8Unorm, shared: true)
         canopy.replace(region: MTLRegionMake2D(0, 0, N, N), mipmapLevel: 0, withBytes: b, bytesPerRow: N)
+    }
+
+    /// How much light the ground loses to whatever stands on it. Without this, things in the shade look pasted on.
+    private func bakeContact(_ world: BeachWorld) {
+        let N = 4096, k = Float(N) / land.patchSize; var c = [Float](repeating: 1, count: N * N)
+        var kind: [Int: (rim: [Float], soft: Bool)] = [:]
+        for (names, soft) in [(["rocks", "stones", "logs", "stumps", "driftwood"], false), (["ferns", "big leaves", "shrubs", "mounds", "grass"], true)] { for n in names { for i in world.groups[n] ?? 0..<0 {
+            // The outline near the ground, as a distance for each of 32 directions.
+            var rim = [Float](repeating: 0, count: 32)
+            for v in world.kinds[i]?.lods.last?.v ?? [] where soft || v.py > -0.1 && v.py < 0.6 { let a = Int((atan2f(v.pz, v.px) / 6.28319 + 1) * 32) % 32; rim[a] = max(rim[a], length(V2(v.px, v.pz))) }
+            if n == "stones" && i == world.groups[n]!.lowerBound + 2 { continue }        // the arch stands on two piers, not on its middle
+            kind[i] = (rim, soft)
+        } } }
+        for p in world.place {
+            let trunk = world.kinds[p.mesh]?.trunk ?? 0, q = (V2(p.pos.x, p.pos.z) - land.patchMin) * k, s = kind[p.mesh]
+            guard s != nil || trunk > 0 else { continue }
+            let rim = s?.rim.max() ?? trunk, soft = s?.soft ?? false, fall = soft ? 0.05 : s == nil ? 0.5 : min(0.50, 0.12 + 0.35 * rim * p.scale), r = (rim * p.scale + fall) * k
+            if q.x + r < 1 || q.y + r < 1 || q.x - r > Float(N - 2) || q.y - r > Float(N - 2) { continue }
+            for y in max(0, Int(q.y - r))...min(N - 1, Int(q.y + r) + 1) { for x in max(0, Int(q.x - r))...min(N - 1, Int(q.x + r) + 1) {
+                let d = (V2(Float(x) + 0.5, Float(y) + 0.5) - q) / k, l = length(d); var R = rim * p.scale
+                if let s { let a = ((atan2f(d.y, d.x) + p.angle) / 6.28319 + 4) * 32, i = Int(a), f = a - Float(i); R = mix(s.rim[i % 32], s.rim[(i + 1) % 32], f) * p.scale }
+                let o: Float = soft ? 0.55 * powf(max(0, 1 - l / max(R, 0.01)), 0.8) : l < R ? 0.85 : 0.85 * powf(max(0, 1 - (l - R) / fall), 2)
+                c[y * N + x] *= 1 - o
+            } }
+        }
+        let b = c.map { UInt8(255 * (1 - $0)) }
+        contact = texture(N, N, .r8Unorm, shared: true); contact.replace(region: MTLRegionMake2D(0, 0, N, N), mipmapLevel: 0, withBytes: b, bytesPerRow: N)
     }
 
     private func bakeSky() {
@@ -452,7 +479,7 @@ final class WalkRenderer {
             for (s, q) in slots.enumerated() where q.card == card && (card || q.cut == cut) { e.drawIndexedPrimitives(type: .triangle, indexType: .uint32, indexBuffer: ib, indexBufferOffset: 0, indirectBuffer: args, indirectBufferOffset: ((fading ? 5 * S : 0) + s) * 20) }
         }
         e.setRenderPipelineState(render["beast"]!); drawAnimals(e)
-        e.setRenderPipelineState(render["ground"]!); e.setFragmentTexture(course, index: 9); e.setVertexBuffer(grid, offset: 0, index: 1); e.setVertexTexture(nearH, index: 0); e.setVertexTexture(farH, index: 1); e.setFragmentTexture(nearN, index: 2); e.setFragmentTexture(farN, index: 3)
+        e.setRenderPipelineState(render["ground"]!); e.setFragmentTexture(course, index: 9); e.setFragmentTexture(contact, index: 10); e.setVertexBuffer(grid, offset: 0, index: 1); e.setVertexTexture(nearH, index: 0); e.setVertexTexture(farH, index: 1); e.setFragmentTexture(nearN, index: 2); e.setFragmentTexture(farN, index: 3)
         e.drawIndexedPrimitives(type: .triangle, indexCount: gridCount, indexType: .uint32, indexBuffer: gridIdx, indexBufferOffset: 0, instanceCount: 1, baseVertex: 0, baseInstance: 0)
         e.drawIndexedPrimitives(type: .triangle, indexCount: ringCount, indexType: .uint32, indexBuffer: ringIdx, indexBufferOffset: 0, instanceCount: 9, baseVertex: 0, baseInstance: 1)
         e.setRenderPipelineState(render["sky"]!); e.setDepthStencilState(depthSky); e.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: 3)

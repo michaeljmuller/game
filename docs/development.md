@@ -37,6 +37,7 @@ to start:
   of the beach.
 - `Plants.swift` makes the jungle trees and shrubs. A few numbers describe each
   sort, such as height, spread and leaf size.
+- `Ferns.swift` makes the ferns, and the soft grass around rocks, logs and trees.
 - `Twigs.swift` draws the leaves and flowers.
 - `Life.swift` controls the animals.
 - `Ambience.swift` makes the sound.

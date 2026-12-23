@@ -105,7 +105,7 @@ enum Jungle {
             m.tube((0...8).map { at(Float($0) / 8) }, (0...8).map { _ in 0.006 }, 4, .grass, 0.9)
             for j in 1..<Int(L * 15) {
                 let t = Float(j) / (L * 15), p = at(t), q = r.next() * 6.28, d = normalize(V3(cosf(q), r.range(0.25, 0.8), sinf(q))), w = normalize(cross(d, V3(0, 1, 0))), R = r.range(0.035, 0.06), c = p + d * (R + 0.03), s = r.range(0.2, 0.8)
-                for i in 0..<6 { let x = Float(i) * 1.047, y = x + 1.047; m.tri(c, c + (d * cosf(x) + w * sinf(x)) * R, c + (d * cosf(y) + w * sinf(y)) * R, .leaf, s) }
+                m.picture(from: p, along: normalize(c - p), across: w, size: R * 2.7, normal: V3(d.x * 0.4, 0.9, d.z * 0.4), .leafOne, s, curved: false)
                 if r.next() < 0.05 { let f = p + V3(0, 0.075, 0); for i in 0..<5 { let x = Float(i) * 1.257; m.tri(f, f + V3(cosf(x), 0.5, sinf(x)) * 0.04, f + V3(cosf(x + 1.2), 0.5, sinf(x + 1.2)) * 0.04, .flower, 0.1) } }
             }
         }
@@ -285,13 +285,14 @@ enum Jungle {
         let rocks = add("rocks", (0..<5).map { ObjectKind(lods: [wornRock($0, detail: 80), wornRock($0, detail: 26)], ends: [14, 420], solid: true) })
         let plane = add("plane", old.groups["plane"]!.map { one(old.meshes[$0], 2500, solid: true) })
         let stones = add("stones", old.groups["stones"]!.enumerated().map { one($0.offset == 2 ? standingArch(seed: 7) : old.meshes[$0.element], 900, solid: true) } + [stonePost(height: 2.2, seed: 15), stonePost(height: 2.9, seed: 16), stonePost(height: 1.5, seed: 17)].map { one($0, 400, solid: true) })
-        let ferns = add("ferns", old.groups["ferns"]!.map { one(old.meshes[$0], 125) } + [lushFern(size: 0.9, trunk: 0, count: 17, seed: 1), lushFern(size: 0.6, trunk: 0, count: 13, seed: 3)].map { one($0, 80) })
-        let treeFerns = add("tree ferns", [lushFern(size: 2.0, trunk: 3.0, count: 17, seed: 4), lushFern(size: 1.7, trunk: 1.7, count: 15, seed: 5)].map { ObjectKind(lods: [$0], ends: [130], trunk: 0.12) })
+        let ferns = add("ferns", [(0.85, 15, 141), (0.72, 13, 142), (1.0, 17, 143), (0.95, 18, 144), (0.58, 12, 145)].map { fernKind(size: $0.0, count: $0.1, seed: $0.2) })
+        let treeFerns = add("tree ferns", [fernKind(size: 2.0, trunk: 3.0, count: 18, seed: 146), fernKind(size: 1.7, trunk: 1.7, count: 16, seed: 147)])
         let big = add("big leaves", [(1.7, 9, 6), (1.1, 7, 7), (2.5, 11, 8)].map { h, n, s in ObjectKind(lods: [heartLeaves(height: h, count: n, seed: s, fine: true), heartLeaves(height: h, count: n, seed: s, fine: false)], ends: [14, 130]) } + [one(paddlePlant(height: 2.9, seed: 8, flowers: false), 110), one(paddlePlant(height: 1.7, seed: 7, flowers: true), 100)])
         let grass = add("grass", [
             duneGrass(blades: 120, height: 0.35...0.95, spread: 0.22, droop: 0.2...0.7, dry: 0.0...0.9, heads: 0, seed: 120), duneGrass(blades: 170, height: 0.6...1.35, spread: 0.30, droop: 0.4...1.0, dry: 0.2...0.8, heads: 14, seed: 121),
             duneGrass(blades: 46, height: 0.15...0.5, spread: 0.13, droop: 0.2...0.9, dry: 0.0...0.5, heads: 0, seed: 122), duneGrass(blades: 70, height: 0.3...0.8, spread: 0.18, droop: 0.6...1.3, dry: 0.75...1.0, heads: 4, seed: 123),
             duneGrass(blades: 90, height: 0.10...0.30, spread: 0.42, droop: 0.3...1.1, dry: 0.0...0.45, heads: 0, seed: 124), duneGrass(blades: 28, height: 0.7...1.5, spread: 0.10, droop: 0.15...0.5, dry: 0.4...1.0, heads: 9, seed: 125)].map { one($0, 95) })
+        let tufts = add("tufts", [(56, 0.19, 0.13, 1), (44, 0.26, 0.10, 2), (76, 0.14, 0.20, 3)].map { n, h, w, k in ObjectKind(lods: (0..<2).map { softTuft(blades: n, height: Float(h), spread: Float(w), seed: 160 + k, level: $0) }, ends: [9, 42]) })
         let creepers = add("creepers", (0..<3).map { one(creeper(seed: 130 + $0), 120) })
         let shell = add("shells", (0..<4).map { one(shells(count: [26, 14, 40, 9][$0], seed: 140 + $0), 45) })
         let drift = add("driftwood", [(3.6, 0.17, 4, 1), (2.1, 0.09, 3, 2), (1.0, 0.035, 2, 3), (5.2, 0.27, 3, 4), (0.6, 0.02, 1, 5)].map { L, R, n, s in one(driftwood(length: L, radius: R, arms: n, seed: 150 + s), L > 2 ? 260 : 60, solid: R > 0.2) })
@@ -407,7 +408,7 @@ enum Jungle {
             else if x < 0.026 && field(p, 6, 140) > 0.05 { put(pick(seedlings, 3), p, r.range(0.7, 1.4), sink: 0) }
         }
         for _ in 0..<60_000 {
-            let p = V2(r.range(-90, 60), r.range(-228, 68)), d = Beach.inland(p); guard d > 0.6, d < 15, length(p) > 1.6, stream(p).d > 1.4 else { continue }
+            let p = V2(r.range(-90, 60), r.range(-228, 68)), d = Beach.inland(p); guard d > 0.6, d < 15, length(p) > 1.6, stream(p).d > 2.5 else { continue }
             // The last high tide drew a wandering line. Heavier things ride a little higher.
             let line = d - 6.4 - 1.5 * noise(V3(p.y / 11, 5, 0)) - 0.5 * noise(V3(p.y / 2.7, 8, 0)), x = r.next(), thick = field(p, 8, 110), far = length(p - V2(1.8, -15.5)) > 3
             if abs(line) < 0.55 && x < 0.012 * smooth(0.0, 0.5, thick) { put(pick(weed, 3), p, r.range(0.6, 1.3), sink: 0.0) }
@@ -416,7 +417,7 @@ enum Jungle {
             else if abs(line - 0.8) < 1.0 && x > 0.962 && far { put(r.next() < 0.5 ? drift + 2 : drift + 4, p, r.range(0.7, 1.3), sink: 0.01) }
             else if abs(line - 2.2) < 1.5 && x > 0.9935 && far { put(pick(drift, 2), p, r.range(0.7, 1.15), sink: 0.03) }
         }
-        for _ in 0..<700 { let p = V2(r.range(-90, 60), r.range(-228, 68)), d = Beach.inland(p); if d > 5 && d < 12 && length(p) > 2.5 && r.next() < 0.10 { put(pick(conches, 3), p, r.range(0.7, 1.15), sink: 0.015) } }
+        for _ in 0..<700 { let p = V2(r.range(-90, 60), r.range(-228, 68)), d = Beach.inland(p); if d > 5 && d < 12 && length(p) > 2.5 && stream(p).d > 1.8 && r.next() < 0.10 { put(pick(conches, 3), p, r.range(0.7, 1.15), sink: 0.015) } }
         put(conches, V2(2.6, -4.4), 1.1, sink: 0.012, angle: 0.6); put(stumps, V2(5.4, -17.5), 1.0, sink: 0.12, angle: 0.5); put(stumps + 1, V2(-1 + 9, -62), 1.15, sink: 0.14, angle: 2.2)
         put(drift + 3, V2(8.0, -33), 1.0, sink: 0.07, angle: 0.9); put(drift, V2(4.6, -9.5), 0.9, sink: 0.04, angle: 2.3)
         // Rocks at the waterline, holding still pools with starfish.
@@ -427,6 +428,30 @@ enum Jungle {
         }
         for _ in 0..<16 { let a = r.next() * 6.28, R = r.range(0.4, 2.2); put(pick(star, 3), t + V2(cosf(a) * R, sinf(a) * R * 1.3), r.range(0.7, 1.4), sink: 0) }
         for (x, z, s) in [(13, -34, 0.9), (14.6, -35.2, 0.5), (-1, -112, 1.5), (1.6, -113.5, 0.7), (16, 22, 1.2)] as [(Float, Float, Float)] { put(pick(rocks, 5), V2(x, z), s, sink: s * 0.28) }
+        // Grass grows thickest against things that mowing animals and feet cannot reach: rocks, fallen trunks, posts and trees.
+        var g = RNG(4242)
+        for q in world.place {
+            let p = V2(q.pos.x, q.pos.z); guard p.x > -60, p.x < 150, p.y > -228, p.y < 68, Beach.inland(p) > 24 else { continue }
+            func tuft(_ at: V2, _ lo: Float, _ hi: Float) {
+                guard Beach.trail(at) > 1.3, side(at) > 0.75, stream(at).d > 1.0 else { return }
+                world.place.append(Placement(mesh: tufts + min(2, Int(g.next() * 3)), pos: V3(at.x, land.ground(at) - 0.03, at.y), angle: g.next() * 6.28, scale: g.range(lo, hi), shade: g.next()))
+            }
+            if rocks..<rocks + 5 ~= q.mesh, q.scale > 0.10 {
+                // More on one side than the other, so that it does not look like a collar.
+                let a = g.next() * 6.28; for _ in 0..<(5 + Int(q.scale * 16)) { let b = a + g.range(-2.4, 2.4), R = q.scale * g.range(0.80, 1.0) + 0.01; tuft(p + V2(cosf(b), sinf(b)) * R, 0.45 + 0.35 * min(1, q.scale), 0.75 + 0.55 * min(1, q.scale)) }
+            } else if logs..<logs + 3 ~= q.mesh {
+                let half = [3.5, 2.1, 5][q.mesh - logs] * q.scale, d = V2(cosf(q.angle), -sinf(q.angle)), n = V2(-d.y, d.x)
+                for _ in 0..<Int(half * 7) { let off: Float = (g.next() < 0.5 ? -1 : 1) * g.range(0.22, 0.42) * q.scale; tuft(p + d * (half * g.range(-0.95, 0.95)) + n * off, 0.6, 1.2) }
+            } else if stones..<stones + 6 ~= q.mesh || tree..<tree + 9 ~= q.mesh && g.next() < 0.6 {
+                let R = tree..<tree + 9 ~= q.mesh ? world.kinds[q.mesh]!.trunk * q.scale : 0.40 * q.scale
+                if stones + 2 != q.mesh { for _ in 0..<4 { let b = g.next() * 6.28; tuft(p + V2(cosf(b), sinf(b)) * (R * 1.15 + 0.06), 0.6, 1.2) } }
+            }
+        }
+        for _ in 0..<60_000 {
+            let p = V2(g.range(-60, 150), g.range(-228, 68)); guard Beach.inland(p) > 25 else { continue }
+            let wood = field(p, 36, 40), sun = max(smooth(0.08, 0.25, wood), smooth(4, 0, Beach.open(p)))
+            if g.next() < 0.10 + 0.75 * sun * smooth(-0.3, 0.3, field(p, 2.6, 75)), Beach.trail(p) > 1.35, side(p) > 0.75, stream(p).d > 1.05 { world.place.append(Placement(mesh: tufts + min(2, Int(g.next() * 3)), pos: V3(p.x, land.ground(p), p.y), angle: g.next() * 6.28, scale: g.range(0.6, 1.3), shade: g.next())) }
+        }
         print("  \(world.place.count) objects of \(world.kinds.count) sorts, \(giants.count) giant trees")
         return world
     }

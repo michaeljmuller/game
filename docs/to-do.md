@@ -11,6 +11,8 @@ in order of priority. The long-term order of work is in design.md.
 - The game uses about 4 GB of memory. That is too much for an 8 GB Mac, an iPhone or
   an iPad. The largest parts are not measured yet.
 - The first second after the start has a short stutter.
+- In a window of 4608 x 1908 on a busy M5 Max, some frames take twice as long as they must.
+  Find what costs the most time, and make it faster.
 
 ## Beach
 
@@ -28,7 +30,8 @@ in order of priority. The long-term order of work is in design.md.
   evenly green.
 - Cover the forest floor with fallen leaves, twigs and ivy.
 - Add detail to the bark, and make the branches more crooked.
-- Make the leaves of the ground plants less angular up close.
+- Make the green and brown ground sharper up close. It looks painted next to the plants.
+- Add more variety to the large leaves and seedlings up close.
 
 ## Not tested yet
 
