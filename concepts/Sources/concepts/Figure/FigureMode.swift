@@ -58,7 +58,7 @@ func ownWalk() -> [Figure] {
 func compareWalks(_ recordings: [Recording]) {
     guard let own = Walk("ours", ownWalk(), dt: 1 / 120) else { fail("The man's steps were not found") }
     let real = recordings.compactMap { Walk($0.name, $0.figures, dt: $0.dt) }
-    for w in [own] + real { print(String(format: "  %@: %.2f m/s, %.0f steps a minute, %.2f m for two steps, a foot rests %.0f%% of the time", w.name.padding(toLength: 8, withPad: " ", startingAt: 0), w.speed, w.steps, w.stride, w.stance * 100)) }
+    for w in [own] + real { print(String(format: "  %@: %.2f m/s, %.0f steps a minute, %.2f m for two steps, a foot rests %.0f%% of the time", w.name.padding(toLength: 8, withPad: " ", startingAt: 0), w.speed, w.steps, w.stride, w.stance * 100) + (w.name == "ours" ? String(format: ", a heel %.0f%%", w.heelDown * 100) : "")) }
     guard !real.isEmpty else { print("  No recordings found"); return }
     print("\n  Movement over two steps: middle, size (highest minus lowest) and when it is highest, as a percentage. The right heel lands at 0.")
     func pad(_ s: String, _ n: Int) -> String { s.padding(toLength: n, withPad: " ", startingAt: 0) }

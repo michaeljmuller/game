@@ -6,19 +6,19 @@ import simd
 struct Figure {
     var hips = V3.zero, waist = V3.zero, neck = V3.zero, head = V3.zero, nose = V3.zero                  // the nose is a point in front of the head
     /// Right first, then left.
-    var hip = [V3.zero, .zero], knee = [V3.zero, .zero], ankle = [V3.zero, .zero], ball = [V3.zero, .zero], toe = [V3.zero, .zero]
+    var hip = [V3.zero, .zero], knee = [V3.zero, .zero], ankle = [V3.zero, .zero], ball = [V3.zero, .zero], toe = [V3.zero, .zero], heel = [V3.zero, .zero]
     var shoulder = [V3.zero, .zero], elbow = [V3.zero, .zero], wrist = [V3.zero, .zero], hand = [V3.zero, .zero]
 
     /// Applies the same change to every joint.
     func map(_ f: (V3) -> V3) -> Figure {
         var q = self; q.hips = f(hips); q.waist = f(waist); q.neck = f(neck); q.head = f(head); q.nose = f(nose)
-        q.hip = hip.map(f); q.knee = knee.map(f); q.ankle = ankle.map(f); q.ball = ball.map(f); q.toe = toe.map(f)
+        q.hip = hip.map(f); q.knee = knee.map(f); q.ankle = ankle.map(f); q.ball = ball.map(f); q.toe = toe.map(f); q.heel = heel.map(f)
         q.shoulder = shoulder.map(f); q.elbow = elbow.map(f); q.wrist = wrist.map(f); q.hand = hand.map(f); return q
     }
     /// The lines to draw. The number says which side: 0 right, 1 left, 2 middle.
     var lines: [(V3, V3, Int)] {
         var l: [(V3, V3, Int)] = [(hips, waist, 2), (waist, neck, 2), (neck, head, 2), (head, nose, 2), (hip[0], hip[1], 2), (shoulder[0], shoulder[1], 2)]
-        for i in 0..<2 { l += [(hip[i], knee[i], i), (knee[i], ankle[i], i), (ankle[i], ball[i], i), (ball[i], toe[i], i), (shoulder[i], elbow[i], i), (elbow[i], wrist[i], i), (wrist[i], hand[i], i)] }
+        for i in 0..<2 { l += [(hip[i], knee[i], i), (knee[i], ankle[i], i), (ankle[i], ball[i], i), (ankle[i], heel[i], i), (heel[i], ball[i], i), (ball[i], toe[i], i), (shoulder[i], elbow[i], i), (elbow[i], wrist[i], i), (wrist[i], hand[i], i)] }
         return l
     }
 
@@ -101,6 +101,8 @@ struct Walk {
     var waves: [Figure.Part: Wave] = [:], left: [Figure.Part: Wave] = [:], speed: Float = 0, period: Float = 0, stance: Float = 0
     /// When the right heel landed, as positions in the list of figures
     private(set) var lands: [Int] = []
+    /// Part of the time that a heel is on the ground
+    private(set) var heelDown: Float = 0
     var steps: Float { 120 / max(period, 0.01) }
     var stride: Float { speed * period }
 
@@ -119,6 +121,7 @@ struct Walk {
             f = f.map { $0 - move }
             for p in Figure.Part.allCases { got[p, default: []].append((t, f.measure(p, 0))); if p.paired { gotLeft[p, default: []].append((t, f.measure(p, 1))) } }
         } }
+        let heels = all[a...b].flatMap { [$0.heel[0].y, $0.heel[1].y] }.sorted(), floor = heels[heels.count / 20]; heelDown = Float(heels.filter { $0 < floor + 0.012 }.count) / Float(heels.count)
         for (p, v) in got { waves[p] = Wave(v) }; for (p, v) in gotLeft { left[p] = Wave(v) }; stance = Float(down) / Float(b - a)
     }
 }
@@ -131,7 +134,7 @@ extension Person {
         f.hips = at(.hips, S.joint(.hips)); f.waist = at(.chest, S.waist); f.neck = at(.head, S.neck); f.head = at(.head, S.neck + V3(0.01, 0.17, 0)); f.nose = at(.head, S.neck + V3(0.13, 0.17, 0))
         for i in 0..<2 {
             let m = V3(1, 1, i == 0 ? 1 : -1), b: [Bone] = i == 0 ? [.thighR, .shinR, .footR, .toesR, .armR, .foreR, .handR] : [.thighL, .shinL, .footL, .toesL, .armL, .foreL, .handL]
-            f.hip[i] = at(b[0], S.hip * m); f.knee[i] = at(b[1], S.knee * m); f.ankle[i] = at(b[2], S.ankle * m); f.ball[i] = at(b[3], S.ball * m); f.toe[i] = at(b[3], (S.ball + V3(0.06, 0, 0)) * m)
+            f.hip[i] = at(b[0], S.hip * m); f.knee[i] = at(b[1], S.knee * m); f.ankle[i] = at(b[2], S.ankle * m); f.ball[i] = at(b[3], S.ball * m); f.toe[i] = at(b[3], (S.ball + V3(0.06, 0, 0)) * m); f.heel[i] = at(b[2], V3(-0.065, S.ball.y, S.ankle.z) * m)
             f.shoulder[i] = at(b[4], S.shoulder * m); f.elbow[i] = at(b[5], S.elbow * m); f.wrist[i] = at(b[6], S.wrist * m); f.hand[i] = at(b[6], (S.wrist + V3(0.01, -0.14, 0)) * m)
         }
         return f

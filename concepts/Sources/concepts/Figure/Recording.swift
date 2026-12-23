@@ -50,6 +50,15 @@ struct Recording {
             f.shoulder = [p("RightArm"), p("LeftArm")]; f.elbow = [p("RightForeArm"), p("LeftForeArm")]; f.wrist = [p("RightHand"), p("LeftHand")]; f.hand = [p("end of RightHandIndex1"), p("end of LeftHandIndex1")]
             raw.append(f)
         }
+        // No heel was recorded. When the foot is flat, the heel is as low as the ball of the foot, a little behind the ankle.
+        for i in 0..<2 {
+            func pitch(_ f: Figure) -> Float { let d = f.ball[i] - f.ankle[i]; return atan2f(d.y, length(V2(d.x, d.z))) }
+            let flat = raw.sorted { $0.ankle[i].y < $1.ankle[i].y }.prefix(raw.count / 4).map(pitch).sorted(), rest = flat[flat.count / 2]
+            for n in raw.indices {
+                let f = raw[n], d = f.ball[i] - f.ankle[i], ahead = normalize(V3(d.x, 0, d.z)), turn = pitch(f) - rest, back: Float = -0.055, down = length(d) * sinf(rest)
+                raw[n].heel[i] = f.ankle[i] + ahead * (back * cosf(turn) - down * sinf(turn)) + V3(0, back * sinf(turn) + down * cosf(turn), 0)
+            }
+        }
         let a = raw.first!.hips, way = raw.last!.hips - a, yaw = atan2f(way.z, way.x), c = cosf(yaw), s = sinf(yaw), floor = raw.flatMap { [$0.ball[0].y, $0.ball[1].y] }.min()!
         figures = raw.map { $0.map { let q = $0 - a; return V3(q.x * c + q.z * s, $0.y - floor, -q.x * s + q.z * c) } }
     }

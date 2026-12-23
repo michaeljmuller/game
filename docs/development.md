@@ -131,6 +131,9 @@ decides how rough each place is. The Unevenness slider multiplies that.
 - `figure fit` calculates the average walk of the people in `assets/motion/cmu/average`
   and writes it to `Figure/WalkCurves.swift`.
 
+The heels of recorded people are an estimate, because the recordings contain only the ankle,
+the ball of the foot and the toes.
+
 The figures use the same code as the game, `Walk/Person.swift`, so nothing has to be copied.
 `Figure/Gait.swift` holds the settings. The recordings are not part of the game. Only the
 averaged curves are. To add a recording of a walk in a straight line, put its BVH file in
