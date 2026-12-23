@@ -732,7 +732,7 @@ fragment Pixel personFragment(PersonOut in [[stage_in]], constant Frame &F [[buf
             c = mix(c, float3(0.70, 0.62, 0.50), 0.35 * smoothstep(0.030, 0.0, l.y) * (0.6 + 0.6 * vnoise(l * 90)));                                          // a little sand
         } else if (l.y < 0.92 && l.y > 0.66 && abs(l.z) > 0.15) {
             c = mix(c, float3(0.58, 0.26, 0.19), 0.25 * smoothstep(0.80, 0.74, l.y));
-        } else if (l.y < 0.60) { c = mix(c, c * float3(0.70, 0.66, 0.62), fine * 0.45 * smoothstep(0.55, 0.85, vnoise(float3(l.x * 260 + l.y * 30, l.y * 34, l.z * 260)) * 0.5 + 0.5)); }   // hair on the legs
+        } else if (l.y < 0.60) { c = mix(c, c * float3(0.70, 0.66, 0.62), fine * 0.26 * smoothstep(0.55, 0.85, vnoise(float3(l.x * 260 + l.y * 30, l.y * 34, l.z * 260)) * 0.5 + 0.5)); }   // hair on the legs
         s.albedo = c; s.n = bump(l, n, 820, 0.10 * pore, 2); break; }
     case 1: {
         float weave = sin(l.y * 2600) * sin((l.x + l.z * side) * 2600), slub = vnoise(float3(l.x * 60, l.y * 900, l.z * 60));
@@ -742,13 +742,24 @@ fragment Pixel personFragment(PersonOut in [[stage_in]], constant Frame &F [[buf
         float2 q = float2(l.z + 0.092, l.y - 1.315); float2 a = abs(q) - float2(0.052, 0.060); float pocket = max(a.x, a.y + 0.35 * max(0.0, abs(q.x) - 0.02) * step(q.y, 0.0));
         seam = max(seam, front * step(0.06, l.x) * smoothstep(0.0013, 0.0004, abs(pocket))); hollow *= 1 - 0.30 * front * step(0.06, l.x) * smoothstep(0.0025, 0.0, abs(pocket - 0.0012)) * step(-0.05, q.y);
         float t = dot(float3(l.x, l.y, abs(l.z)) - float3(-0.008, 1.450, 0.178), normalize(float3(-0.014, -0.300, 0.054)));
-        if (abs(l.z) > 0.16) { seam = max(seam, smoothstep(0.0012, 0.0004, abs(t - 0.203))); hollow *= 1 - 0.35 * smoothstep(0.003, 0.0, abs(abs(l.z) - 0.182 - 0.02 * (l.y - 1.4))) * step(1.36, l.y); }
+        if (abs(l.z) > 0.13) { seam = max(seam, smoothstep(0.0012, 0.0004, abs(t - 0.203)) * step(0.165, abs(l.z))); hollow *= 1 - 0.35 * smoothstep(0.003, 0.0, abs(abs(l.z) - 0.158 + 0.014 * sin(M_PI_F * saturate((l.y - 1.335) / 0.150)))) * step(1.345, l.y); }
         seam = max(seam, smoothstep(0.0012, 0.0004, abs(l.y - 0.884))); s.albedo *= 1 - 0.28 * seam; break; }
     case 2: {
         float twill = sin((l.y + abs(l.z) * 0.8 + l.x * 0.8) * 2200);
         s.albedo = float3(0.42, 0.34, 0.215) * (0.94 + 0.08 * vnoise(l * 14) + yarn * 0.07 * twill); s.gloss = 0.12; s.rough = 0.8;
         float seam = smoothstep(0.0013, 0.0005, abs(l.y - 0.556)); float3 q = float3(l.x + 0.004, l.y - 0.690, abs(l.z));
-        if (q.z > 0.17) { float2 a = abs(q.xy) - float2(0.064, 0.072); seam = max(seam, smoothstep(0.0013, 0.0004, abs(max(a.x, a.y)))); seam = max(seam, smoothstep(0.0012, 0.0004, abs(q.x)) * step(q.y, 0.04) * step(-0.07, q.y)); hollow *= 1 - 0.5 * smoothstep(0.004, 0.0, abs(q.y - 0.0425)) * step(abs(q.x), 0.074); s.albedo = mix(s.albedo, float3(0.16, 0.12, 0.07), smoothstep(0.0075, 0.0065, length(q.xy - float2(0, 0.057)))); }
+        if (q.z > 0.15) {
+            // Stitches of the cargo pocket and its flap, measured around the leg
+            float u = atan2(l.x - 0.003, q.z - 0.095) * 0.088, v = l.y - 0.688, low = 0.0335 + 1.5 * u * u; float2 a = abs(float2(u, v)) - float2(0.0555, 0.0675);
+            if (v < low) { seam = max(seam, smoothstep(0.0013, 0.0004, abs(max(a.x, a.y)))); hollow *= 1 - 0.40 * smoothstep(0.006, 0.0, low - v) * step(abs(u), 0.066); }
+            else { float2 b = float2(abs(u) - 0.061, abs(v - 0.0570 - 1.5 * u * u) - 0.0175); seam = max(seam, smoothstep(0.0013, 0.0004, abs(max(b.x, b.y)))); }
+        }
+        // Behind: the middle seam and two flat pockets
+        if (l.x < -0.03 && l.y > 0.76) {
+            seam = max(seam, smoothstep(0.0013, 0.0004, abs(l.z))); hollow *= 1 - 0.25 * smoothstep(0.0040, 0.0, abs(l.z));
+            float2 a = abs(float2(abs(l.z) - 0.084, l.y - 0.850)) - float2(0.047, 0.063); float b = max(a.x, a.y + 0.30 * max(0.0, abs(abs(l.z) - 0.084) - 0.012) * step(l.y, 0.850));
+            seam = max(seam, max(smoothstep(0.0013, 0.0004, abs(b)), 0.7 * smoothstep(0.0011, 0.0004, abs(b + 0.005)))); hollow *= 1 - 0.22 * smoothstep(0.004, 0.0, abs(b - 0.002));
+        }
         // The seam between the legs, and the stitched flap in front
         if (l.y > 0.76 && l.x > 0) { seam = max(seam, smoothstep(0.0013, 0.0004, abs(l.z))); hollow *= 1 - 0.35 * smoothstep(0.0040, 0.0, abs(l.z)); float j = l.y > 0.86 ? abs(l.z - 0.030) : abs(length(float2(l.z, (l.y - 0.86) * 0.8)) - 0.030) + step(l.z, 0.0); seam = max(seam, smoothstep(0.0013, 0.0004, j)); }
         s.albedo *= 1 - 0.25 * seam; break; }

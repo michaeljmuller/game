@@ -101,8 +101,7 @@ enum PersonShape {
         d = melt(d, limb(p, k, a + V3(0.002, 0.02, 0), 0.048, 0.031), 0.03)
         d = melt(d, ball(p, k + V3(0.030, 0.006, 0), V3(0.026, 0.034, 0.030)), 0.03)              // knee cap
         d = melt(d, ball(p, k + V3(0.034, -0.060, -0.002), V3(0.012, 0.018, 0.013)), 0.03)
-        d = melt(d, ball(p, V3(-0.032, 0.385, 0.090), V3(0.040, 0.098, 0.036)), 0.035)            // calf
-        d = melt(d, ball(p, V3(-0.030, 0.375, 0.118), V3(0.036, 0.088, 0.030)), 0.035)
+        d = melt(d, ball(p, V3(-0.020, 0.365, 0.100), V3(0.041, 0.150, 0.043)), 0.055)            // calf: long and shallow, without an edge
         d = melt(d, limb(p, V3(-0.040, 0.24, 0.100), V3(-0.058, 0.055, 0.100), 0.018, 0.012), 0.03) // heel tendon
         d = melt(d, ball(p, a + V3(0.004, 0.006, 0.029), V3(0.013, 0.015, 0.009)), 0.012); d = melt(d, ball(p, a + V3(0.010, 0.012, -0.028), V3(0.013, 0.015, 0.009)), 0.012)
         return melt(d, foot(p), 0.030)
@@ -161,25 +160,32 @@ enum PersonShape {
 
     // MARK: Clothes
 
-    static let trunk = Stack(k: [(0.850, -0.008, 0.140, 0.203), (0.94, -0.007, 0.137, 0.198), (1.05, -0.002, 0.125, 0.179), (1.16, 0.004, 0.117, 0.174), (1.27, 0.008, 0.124, 0.184), (1.36, 0.006, 0.120, 0.186), (1.43, -0.004, 0.100, 0.164), (1.480, -0.012, 0.078, 0.108), (1.502, -0.014, 0.069, 0.080)])
+    static let trunk = Stack(k: [(0.850, -0.008, 0.140, 0.203), (0.94, -0.007, 0.137, 0.198), (1.05, -0.002, 0.125, 0.179), (1.16, 0.004, 0.117, 0.168), (1.27, 0.008, 0.124, 0.169), (1.36, 0.006, 0.120, 0.170), (1.43, -0.004, 0.100, 0.160), (1.480, -0.012, 0.078, 0.108), (1.502, -0.014, 0.069, 0.080)])
     static let hem: Float = 0.872
+    static func sleeve(_ q: V3) -> Float { limb(q, shoulder + V3(-0.004, -0.018, -0.020), shoulder + normalize(elbow - shoulder) * 0.30, 0.051, 0.068) }
     static func shirt(_ p: V3) -> Float {
-        let q = V3(p.x, p.y, abs(p.z)), a = shoulder + V3(-0.004, -0.020, -0.022), way = normalize(elbow - shoulder), end: Float = 0.225
+        let q = V3(p.x, p.y, abs(p.z)), way = normalize(elbow - shoulder), end: Float = 0.225
         var d = trunk.far(p)
         let t = dot(q - shoulder, way)
-        var s = limb(q, a, shoulder + way * 0.30, 0.055, 0.073)
+        var s = Self.sleeve(q)
         // Folds: cloth hangs from the shoulders and chest, and gathers under the arm.
         let low = smooth(1.30, 0.95, p.y), arm = smooth(0.02, 0.16, t) * smooth(0.10, 0.17, q.z)
         d += 0.0042 * low * sinf(atan2f(p.z, p.x) * 7 + 2.2 * noise(p * 5) + 1.3) + 0.0045 * noise(V3(p.x * 9, p.y * 5, p.z * 9)) * (0.4 + low)
-        s += 0.0032 * arm * sinf(t * 70 + q.x * 30 + 3 * noise(p * 9))
-        let under = q.z - 0.10, tuck = 0.0035 * smooth(0.12, 0.03, length(V3(q.x, q.y - 1.33, under - 0.06))) * sinf((q.y + q.x * 0.6 + under) * 95)
+        s += 0.0022 * arm * sinf(t * 55 + q.x * 38 + 3 * noise(p * 7))
+        let under = q.z - 0.10, tuck = 0.0014 * smooth(0.12, 0.03, length(V3(q.x, q.y - 1.33, under - 0.06))) * sinf((q.y + q.x * 0.6 + under) * 95)
         // Open ends: the sleeve, the hem and the neck are hollow
         d += tuck; s += tuck; let body = d, sleeve = s
-        d = melt(both(body, hem - p.y), both(sleeve, t - end), 0.050)
+        // Over the shoulder the sleeve and the shirt are one surface. Below the armpit they only touch.
+        d = melt(both(body, hem - p.y), both(sleeve, t - end), mix(0.004, 0.045, smooth(1.345, 1.430, q.y)))
+        // The seam around the arm: a shallow groove, with the sleeve slightly higher than the shirt
+        let off = q.z - armhole(q.y), sewn = smooth(1.335, 1.365, q.y)
+        d += sewn * (0.0016 * expf(-off * off / 0.000016) - 0.0014 * smooth(0, 0.008, off) * smooth(0.060, 0.020, off))
         d = both(d, -max(sleeve + 0.0075, end - 0.045 - t, 0.004 - body)); d = both(d, -max(body + 0.0075, p.y - hem - 0.045))
         d = both(d, -max(length(V2(p.x + 0.014, p.z)) - 0.0625, 1.470 - p.y))
         let open = max(abs(p.z) - 0.55 * max(0, p.y - 1.425), 0.02 - p.x); return both(d, -max(open, 1.425 - p.y))      // top button undone
     }
+    /// How far from the middle the sleeve is sewn on, at a height. The shader has the same line.
+    static func armhole(_ y: Float) -> Float { 0.158 - 0.014 * sinf(.pi * max(0, min(1, (y - 1.335) / 0.150))) }
     static func collar(_ P: V3) -> Float {
         // A band around the neck, folded down, with two points in front
         let x = P.x + 0.014, z = abs(P.z), R = (x * x + z * z).squareRoot(), a = atan2f(z, x)       // 0 in front, pi behind
@@ -191,19 +197,23 @@ enum PersonShape {
     static let seat = Stack(k: [(0.800, -0.004, 0.112, 0.176), (0.88, -0.006, 0.118, 0.168), (0.96, -0.004, 0.108, 0.154), (1.045, 0, 0.096, 0.146)])
     static func shorts(_ p: V3) -> Float {
         let q = V3(p.x, p.y, abs(p.z)), hem: Float = 0.535, top = V3(-0.002, 0.88, 0.088), low = V3(0.008, 0.50, 0.102)
-        var d = max(seat.far(p), (0.825 - p.y))
+        var d = both(seat.far(p), 0.805 - p.y, 0.050)
         d = melt(d, melt(ball(q, V3(-0.044, 0.890, 0.072), V3(0.076, 0.080, 0.076)), ball(p, V3(0.02, 0.86, 0), V3(0.085, 0.06, 0.07)), 0.03), 0.04)
-        var l = limb(q, top, low, 0.085, 0.091)
+        // The cloth hangs straight down from the fullest part of the seat. It does not follow the body back in.
+        var l = melt(limb(q, top, low, 0.085, 0.091), limb(q, V3(-0.026, 0.885, 0.082), V3(0.000, 0.560, 0.103), 0.097, 0.088), 0.02)
         d = melt(d, ball(p, V3(-0.004, 0.815, 0), V3(0.082, 0.060, 0.050)), 0.035)               // the cloth between the legs
         l += 0.0035 * sinf(atan2f(q.z - 0.10, q.x) * 5 + 2 * noise(p * 6)) * smooth(0.80, 0.56, p.y) + 0.005 * noise(V3(p.x * 8, p.y * 6, p.z * 8))
-        d = both(melt(d, l, 0.022), hem - p.y); let cloth = l + 0.0075
+        d = both(melt(d, l, 0.040), hem - p.y); let cloth = l + 0.0075
         // Folds spread from between the legs, outward and up
         let fan = V2(q.z + 0.01, p.y - 0.785), way = atan2f(fan.y, fan.x), out = length(fan)
-        d += (p.x > 0 ? 0.0030 : 0.0010) * sinf(way * 9 + 1.5 * noise(p * 11)) * smooth(0.015, 0.05, out) * smooth(0.17, 0.07, out) * smooth(0.00, 0.06, abs(p.x))
-        // Cargo pocket on the side of each leg, with a flap
-        let c = V3(-0.004, 0.690, 0.186); d = melt(d, box(q, c, V3(0.070, 0.078, 0.013), 0.009), 0.008); d = melt(d, box(q, c + V3(0, 0.066, 0.005), V3(0.074, 0.022, 0.012), 0.006), 0.002)
-        d = carve(d, max(abs(q.y - 0.7105) - 0.0014, abs(length(V3(0, 0, q.z - 0.205))) - 0.02, abs(q.x) - 0.075), 0.002)
-        return both(d, -max(cloth, p.y - hem - 0.05))
+        d += 0.0030 * smooth(-0.01, 0.03, p.x) * sinf(way * 9 + 1.5 * noise(p * 11)) * smooth(0.015, 0.05, out) * smooth(0.17, 0.07, out) * smooth(0.00, 0.06, abs(p.x))
+        let apart = mix(-0.030, 0.012, smooth(0.790, 0.735, p.y)) - q.z; d = both(d, apart, 0.010)                             // the legs never join below the seam
+        // Cargo pocket: a layer of the same cloth that follows the leg around, fuller at the bottom, under a flap
+        let u = atan2f(q.x - 0.003, q.z - 0.095) * 0.088, v = q.y - 0.688
+        func patch(_ w: Float, _ h: Float, _ at: Float, _ edge: Float) -> Float { let a = V2(abs(u) - w + 0.010, abs(v - at) - h + 0.010); return smooth(0.0005, -edge, length(simd_max(a, .zero)) + min(max(a.x, a.y), 0) - 0.010) }
+        let full = 0.0042 + 0.0050 * smooth(0.05, -0.045, v) * smooth(0.066, 0.02, abs(u)) + 0.0016 * noise(V3(u * 28, v * 22, 5))
+        d -= max(full * patch(0.064, 0.076, 0, 0.0070), (0.0082 + 0.0012 * noise(V3(u * 30, v * 30, 9))) * patch(0.067, 0.0235, 0.0570 + 1.5 * u * u, 0.0075))
+        return both(d, -max(cloth, apart + 0.0075, p.y - hem - 0.05))
     }
     static func soles(_ p: V3) -> Float {
         let c = ankle.z, x = p.x, q = V3(x, 0, p.z), wide = limb(q, V3(-0.048, 0, c), V3(0.118, 0, c + 0.005), 0.038, 0.053), tip = limb(q, V3(0.118, 0, c + 0.005), V3(0.160, 0, c - 0.006), 0.053, 0.044)
@@ -280,12 +290,12 @@ enum PersonShape {
             return w < 0.035 ? (.foreR, .handR, smooth(-0.020, 0.030, w)) : (.armR, .foreR, smooth(0.040, -0.040, e))
         }
         func footBones(_ p: V3) -> (Bone, Bone, Float) { p.x > 0.06 ? (.footR, .toesR, smooth(0.145, 0.095, p.x)) : (.shinR, .footR, p.y < 0.03 ? 0 : smooth(0.050, 0.120, p.y)) }
-        pair(bind(skin(V3(-0.09, 0.665, 0.15), V3(0.10, 1.34, 0.32), 0.0027 * rough, .skin, { max(arm($0), dot($0 - shoulder, armway) - 9, $0.y - 1.325) }), armBones))
+        pair(bind(skin(V3(-0.09, 0.665, 0.15), V3(0.10, 1.34, 0.32), 0.0027 * rough, .skin, { max(arm($0), dot($0 - shoulder, armway) - 9, $0.y - 1.268) }), armBones))
         pair(bind(skin(V3(-0.13, -0.008, 0.01), V3(0.21, 0.66, 0.20), 0.0034 * rough, .skin, { max(leg($0), $0.y - 0.65) }), { p in p.y < 0.20 ? footBones(p) : (.thighR, .shinR, smooth(0.450, 0.560, p.y)) }))
         add(bind(skin(V3(-0.13, 1.40, -0.15), V3(0.14, 1.815, 0.15), 0.0021 * rough, .skin, { max(headSolid($0), 1.43 - $0.y) }), { p in (.head, .chest, smooth(1.485, 1.590, p.y + 0.25 * max(0, p.x))) }))
         add(bind(skin(V3(-0.14, 1.60, -0.10), V3(0.10, 1.83, 0.10), 0.0026 * rough, .hair, hairSolid), { _ in (.head, .head, 1) }))
         func shirtBones(_ p: V3) -> (Bone, Bone, Float) {
-            let z = abs(p.z), t = dot(V3(p.x, p.y, z) - shoulder, armway), w = smooth(-0.045, 0.085, t) * smooth(0.120, 0.180, z) * smooth(0.31, 0.235, t)       // the side of the shirt does not follow the arm
+            let z = abs(p.z), t = dot(V3(p.x, p.y, z) - shoulder, armway), w = smooth(-0.045, 0.085, t) * smooth(-0.014, 0.014, trunk.far(p) - sleeve(V3(p.x, p.y, z))) * smooth(0.250, 0.230, t)       // the side of the shirt does not follow the arm
             return w > 0.001 ? (p.z > 0 ? .armR : .armL, .chest, w) : (.chest, .hips, smooth(1.00, 1.22, p.y))
         }
         add(bind(skin(V3(-0.17, 0.855, -0.36), V3(0.17, 1.545, 0.36), 0.0044 * rough, .shirt, shirt), shirtBones))

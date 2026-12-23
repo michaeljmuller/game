@@ -139,7 +139,11 @@ func peoplePortraits(_ r: WalkRenderer) {
     shot("front", 900, 1500, of: p, angle: 0.25, far: 4, from: 1.5, at: 0.95, fov: 31); shot("back", 900, 1500, of: p, angle: 2.75, far: 4, from: 1.5, at: 0.95, fov: 31); shot("side", 900, 1500, of: p, angle: 1.45, far: 4, from: 1.3, at: 0.95, fov: 31)
     shot("face", 1200, 1200, of: p, angle: 0.30, far: 1.1, from: 1.66, at: 1.68, fov: 21); shot("profile", 1200, 1200, of: p, angle: 1.3, far: 1.1, from: 1.66, at: 1.68, fov: 21)
     shot("hand", 900, 900, of: p, angle: -0.9, far: 1.1, from: 1.15, at: 0.86, side: 0.25, fov: 24); shot("feet", 1200, 800, of: p, angle: 0.5, far: 1.3, from: 0.9, at: 0.06, fov: 24)
+    shot("sleeve", 900, 900, of: p, angle: 0.9, far: 1.6, from: 1.5, at: 1.33, side: 0.12, fov: 22); shot("sleeve-back", 900, 900, of: p, angle: 2.4, far: 1.6, from: 1.5, at: 1.33, side: 0.12, fov: 22)
+    shot("pocket", 900, 900, of: p, angle: 0.9, far: 1.6, from: 1.0, at: 0.70, side: 0.1, fov: 20); shot("calves", 900, 900, of: p, angle: 2.5, far: 1.8, from: 0.6, at: 0.32, fov: 22)
+    shot("seat", 900, 900, of: p, angle: 3.14, far: 2.2, from: 1.0, at: 0.78, fov: 20); shot("seat-side", 900, 900, of: p, angle: 2.2, far: 2.2, from: 1.0, at: 0.78, fov: 20)
     let q = r.people[0]; for k in 0..<6 { shot("step\(k)", 600, 1100, of: q, angle: 1.5, far: 4.5, from: 1.2, at: 0.95, fov: 28, move: true) }
+    for k in 0..<2 { shot("seat-walk\(k)", 900, 900, of: q, angle: 2.8, far: 2.4, from: 1.0, at: 0.78, fov: 20, move: true) }
     shot("walk", 1600, 1000, of: q, angle: 0.4, far: 7, from: 1.7, at: 1.0, fov: 30, move: true)
 }
 
