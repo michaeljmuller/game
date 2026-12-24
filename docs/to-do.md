@@ -33,15 +33,15 @@ Mike wants to decide questions of game design like this one later.
 
 Day and night:
 
-- One day lasts 75 seconds, as a test. The length for the real game is not decided. It is
+- One day lasts 12.5 minutes, as a test. The length for the real game is not decided. It is
   `Day.seconds` in `rules/Sources/IslandRules/Day.swift`.
 - The log of a walk does not hold the hour, so `walk here` and `walk replay` show the
   afternoon.
 - The Milky Way over the beach is meant to be a little fainter than over the desert, once the
   desert can be visited.
 - Animals and the man do the same things at night as by day.
-- The clouds move fast, to match the short day. The wind is `drift` in `WalkRenderer.swift`.
-  It needs a slower value when the day gets longer.
+- The clouds move a little fast, so that the movement is visible. The wind is
+  `drift` in `WalkRenderer.swift`.
 - Moving clouds take about 1.5 ms of drawing time for each frame.
 - A moving sun takes about 9% more drawing time, because more shadows are drawn.
 - Fireflies and glowing mushrooms, which design.md describes, are not built yet.

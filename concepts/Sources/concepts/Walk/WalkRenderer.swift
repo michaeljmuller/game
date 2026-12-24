@@ -440,7 +440,7 @@ final class WalkRenderer {
     /// pictures, the clouds stand still.
     var cloudClock: Double = 0, skyAhead: ((Double) -> (hour: Float, moonAge: Float))?
     private static let cloudStep = 6.0, cloudRows = 2048
-    private static func drift(_ seconds: Double) -> V2 { V2(Float(seconds * 46), Float(seconds * -25)) }
+    private static func drift(_ seconds: Double) -> V2 { V2(Float(seconds * 15), Float(seconds * -8)) }
     /// The three versions of the clouds: which one it is, how many rows are drawn, and its lights.
     private var versions = [(id: Int, rows: Int, L: [SIMD4<Float>])](repeating: (-1, 0, []), count: 3), stillSky: (hour: Float, moonAge: Float, clock: Double) = (-1, -1, -1), cloudWas: Double = 0
     private func bake(_ s: Int, to rows: Int, _ cb: MTLCommandBuffer) {

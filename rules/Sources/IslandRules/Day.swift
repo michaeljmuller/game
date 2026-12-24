@@ -2,8 +2,8 @@ import Foundation
 
 /// The time of day. It follows from the clock of the world, so all players see the same sky.
 public enum Day {
-    /// A whole day and night in seconds. It is short for now, to try it out.
-    public static let seconds: Double = 75
+    /// A whole day and night in seconds: 12.5 minutes
+    public static let seconds: Double = 750
     /// The hour at the start of a new game.
     public static let first: Double = 14.93
     /// Night passes faster than day. The sun is up for about 60% of the time.
