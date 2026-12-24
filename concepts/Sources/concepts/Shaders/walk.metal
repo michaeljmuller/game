@@ -10,6 +10,7 @@ struct Frame {
     float4 size;                                        // width, height, near plane, frame number
     float4 cascade;                                     // half widths of the shadow areas
     float4 patchBox, farBox, canopyBox;                 // min x, min z, 1/size, texture width
+    float4 drift;                                       // how far the wind moved the clouds
 };
 struct Kind { float4 lodEnd; uint firstSlot, lods; float radius, midY; };
 // tilt: which way it leans, and how far. butt: where a falling tree is cut, and how thick it is there. fade: 1 is solid, 0 is gone.
@@ -522,27 +523,36 @@ static float3 rayAt(float2 uv, constant Frame &F) {
     float4 h = F.invViewProj * float4(uv * float2(2, -2) + float2(-1, 1), 0.5, 1); return normalize(h.xyz / h.w - F.eye.xyz);
 }
 // The sky at any hour. Swift works out the places and colors, in Heavens.swift.
-struct Heavens { float4 sun, moon, small, zenith, horizon, west, glow, cloudSun, cloudMoon, disc, axis, pick, night, station, stationOld; };
+struct Heavens { float4 sun, moon, small, zenith, horizon, west, glow, cloudSun, cloudMoon, disc, axis, flow, shift, wind, night, station, stationOld; };
 static float3 around(float3 d, float3 k, float a) { float c = cos(a), s = sin(a); return d * c + cross(k, d) * s + k * dot(k, d) * (1 - c); }
-// The clouds never change shape, so they are drawn once. Each point holds how much sky shows through, how much light of the
-// sky it catches, and how brightly it is lit from ten places on the path of the sun.
-#define CLOUD_LIGHTS 10
-kernel void bakeClouds(texture2d_array<float, access::write> out [[texture(0)]], constant float4 *L [[buffer(0)]], constant uint &strip [[buffer(1)]], uint2 g [[thread_position_in_grid]]) {
-    g.y += strip; float2 uv = (float2(g) + 0.5) / float2(out.get_width(), out.get_height()); float3 d = dirFromUV(uv); uint seed = g.x * 1973 + g.y * 9277;
-    float T = 1, amb = 0, lit[CLOUD_LIGHTS]; for (int k = 0; k < CLOUD_LIGHTS; k++) lit[k] = 0;
+// The clouds are drawn in advance, one version every few seconds. Each point holds how much sky shows through, how much light
+// of the sky it catches, and how brightly the sun and the moon light it. L: sun, moon (w is 0 for no light), how far the wind blew.
+kernel void bakeClouds(texture2d_array<float, access::write> out [[texture(0)]], constant float4 *L [[buffer(0)]], constant uint2 &at [[buffer(1)]], uint2 g [[thread_position_in_grid]]) {
+    g.y += at.x; float2 uv = (float2(g) + 0.5) / float2(out.get_width(), out.get_height()), drift = L[2].xy; float3 d = dirFromUV(uv); uint seed = g.x * 1973 + g.y * 9277;
+    float T = 1, amb = 0; float2 lit = 0;
     if (d.y >= 0.005) {
         float t0 = 1100 / d.y, t1 = 2100 / d.y; const int N = d.y < 0.2 ? 200 : 110; float dt = (t1 - t0) / N, t = t0 + dt * rnd(seed);
         for (int i = 0; i < N && T > 0.02; i++, t += dt) {
-            float3 p = d * t; float k = walkCloud(p, 7); if (k < 0.01) continue;
+            float3 p = d * t; float k = walkCloud(p, 7, drift); if (k < 0.01) continue;
             float a = 1 - exp(-k * 0.016 * min(dt, 90.0)), w = T * a;
-            for (int m = 0; m < CLOUD_LIGHTS; m++) {
-                float od = 0; for (int j = 1; j <= 5; j++) od += walkCloud(p + L[m].xyz * (j * j * 14.0), 4) * (j * 28.0 - 14.0);
+            for (int m = 0; m < 2; m++) {
+                if (L[m].w == 0) continue;
+                float od = 0; for (int j = 1; j <= 5; j++) od += walkCloud(p + L[m].xyz * (j * j * 14.0), 4, drift) * (j * 28.0 - 14.0);
                 lit[m] += w * (exp(-od * 0.011) * 0.8 + exp(-od * 0.0025) * 0.2);
             }
             amb += w * (0.80 + 0.60 * saturate((p.y - 1100) / 700)) / 1.4; T *= 1 - a;
         }
     }
-    out.write(float4(T, amb, lit[0], lit[1]), g, 0); out.write(float4(lit[2], lit[3], lit[4], lit[5]), g, 1); out.write(float4(lit[6], lit[7], lit[8], lit[9]), g, 2);
+    out.write(float4(T, amb, lit), g, at.y);
+}
+// Where a piece of cloud in direction d was before the wind moved it by so many metres. H is its height.
+static float3 upwind(float3 d, float2 by, float H) { float2 p = d.xz / d.y * H - by; return normalize(float3(p.x, H, p.y)); }
+static float4 cloudAt(texture2d_array<float> clouds, float3 d, uint slice, float2 by, float lod, thread float &H) {
+    if (by.x == 0 && by.y == 0) return clouds.sample(skyS, uvFromDir(d), slice, level(lod));
+    // The light of the sky that a cloud catches also tells how high it is.
+    float4 q = clouds.sample(skyS, uvFromDir(upwind(d, by, H)), slice, level(lod + 5)); float solid = 1 - q.r;
+    H = mix(1400.0, 1100 + 700 * saturate((q.g / max(solid, 0.05) * 1.4 - 0.8) / 0.6), smoothstep(0.03, 0.40, solid));
+    return clouds.sample(skyS, uvFromDir(upwind(d, by, H)), slice, level(lod));
 }
 static float3 heavens(float3 d, constant Heavens &H, texture2d_array<float> clouds, float lod, thread float &open) {
     d.y = max(d.y, 0.0); d = normalize(d); float c = saturate(dot(d, H.sun.xyz)), m = saturate(dot(d, H.moon.xyz));
@@ -550,13 +560,11 @@ static float3 heavens(float3 d, constant Heavens &H, texture2d_array<float> clou
     float3 air = mix(mix(H.horizon.rgb, H.west.rgb, side * side), H.zenith.rgb, pow(d.y, 0.40));
     air += H.glow.rgb * (0.16 * pow(c, 10.0) + 0.5 * pow(c, 180.0)) + H.cloudMoon.rgb * (0.10 * pow(m, 24.0) + 0.30 * pow(m, 900.0));
     open = 1; if (d.y < 0.005) return air;
-    float2 uv = uvFromDir(d); float4 q[3]; for (int k = 0; k < 3; k++) q[k] = clouds.sample(skyS, uv, k, level(lod));
-    float lit[CLOUD_LIGHTS + 1] = { q[0].b, q[0].a, q[1].r, q[1].g, q[1].b, q[1].a, q[2].r, q[2].g, q[2].b, q[2].a, q[2].a };
-    int a = int(H.pick.x), b = int(H.pick.z);
-    float3 col = H.cloudSun.rgb * mix(lit[a], lit[a + 1], H.pick.y) * (0.76 + 0.5 * pow(c, 6.0)) + H.cloudMoon.rgb * mix(lit[b], lit[b + 1], H.pick.w) * (0.76 + 0.9 * pow(m, 6.0))
-               + (H.zenith.rgb * 0.55 + H.horizon.rgb * 0.22) * 1.4 * q[0].g;
+    float high = 1400, other = 1400; float4 q = cloudAt(clouds, d, uint(H.flow.x), H.shift.xy, lod, high); if (H.flow.z > 0) q = mix(q, cloudAt(clouds, d, uint(H.flow.y), H.shift.zw, lod, other), H.flow.z);
+    float3 col = H.cloudSun.rgb * q.b * (0.76 + 0.5 * pow(c, 6.0)) + H.cloudMoon.rgb * q.a * (0.76 + 0.9 * pow(m, 6.0))
+               + (H.zenith.rgb * 0.55 + H.horizon.rgb * 0.22) * 1.4 * q.g;
     float fade = exp(-1100 / d.y * 0.000010) * smoothstep(0.005, 0.022, d.y);
-    open = mix(1.0, q[0].r, fade); return mix(air, col + q[0].r * air, fade);
+    open = mix(1.0, q.r, fade); return mix(air, col + q.r * air, fade);
 }
 // The face of a moon. n is a point on its ball, and z points to the viewer.
 static void craters(float3 n, float S, float most, float seed, thread float3 &bend, thread float &tone) {
@@ -604,7 +612,8 @@ fragment Pixel skyFragment(Full in [[stage_in]], constant Frame &F [[buffer(0)]]
         float seen = smoothstep(0.25, 0.95, open) * smoothstep(0.0, 0.02, d.y), dark = H.night.x, hide, both;
         float3 m = oneMoon(d, H.moon.xyz, 0.0230, float3(1.0, 0.95, 0.86), 1, H, hide) * mix(0.26, 0.42, dark); both = hide;
         m += oneMoon(d, H.small.xyz, 0.0095, float3(0.78, 0.89, 1.0), 5, H, hide) * mix(0.24, 0.60, dark) * (1 - both); both = max(both, hide);
-        if (dark > 0.3 && open > 0.6) old = around(d, H.axis.xyz, -H.night.z);      // stars move, and clouds do not
+        // Clouds and stars move. By day the plain sky moves with the clouds, because a border between the two shows at the edges.
+        if (dark > 0.3 && open > 0.9) old = around(d, H.axis.xyz, -H.night.z); else if (d.y > 0.01) old = upwind(d, H.wind.xy, 1400);
         if (H.night.y > 0) {
             // A bright moon hides the galaxy and the faint stars.
             float3 e = around(d, H.axis.xyz, -H.axis.w); float deep = H.night.w; float3 far = starField(e, deep > 0.02) * mix(0.55, 1.0, deep);
@@ -686,7 +695,7 @@ fragment Pixel seaFragment(SeaOut in [[stage_in]], constant Frame &F [[buffer(0)
     body *= mix(float3(1), float3(0.50, 0.56, 0.62), beds);
     float sh = shadowAt(p, float3(0, 1, 0), F, S, in.pos.xy);
     float off = smoothstep(90.0, 450.0, dist);
-    if (off > 0) { float3 up = p + U.keyDir.xyz * (1450 / max(U.keyDir.y, 0.2)); body *= mix(float3(1), float3(0.60, 0.64, 0.72), off * walkCloud(up, 3)); }     // shadows of the clouds overhead
+    if (off > 0) { float3 up = p + U.keyDir.xyz * (1450 / max(U.keyDir.y, 0.2)); body *= mix(float3(1), float3(0.60, 0.64, 0.72), off * walkCloud(up, 3, F.drift.xy)); }     // shadows of the clouds overhead
     float3 c = under * clear + (1 - clear) * body * mix(0.62, 1.0, sh);
     if (!above) { Pixel o; o.color = float4(c * 0.9 + 0.1 * sky.sample(skyS, uvFromDir(float3(v.x, abs(v.y), v.z)), level(3.0)).rgb, 1); o.motion = motionOf(in.cur, in.old, F); return o; }
     // Reflections: search the picture first, then use the sky.

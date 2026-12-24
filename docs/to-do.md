@@ -32,7 +32,10 @@ Day and night:
   afternoon.
 - The Milky Way over the beach is meant to be a little fainter than over the desert, once the
   desert can be visited.
-- Clouds do not move. Animals and the man do the same things at night as by day.
+- Animals and the man do the same things at night as by day.
+- The clouds move fast, to match the short day. The wind is `drift` in `WalkRenderer.swift`.
+  It needs a slower value when the day gets longer.
+- Moving clouds take about 1.5 ms of drawing time for each frame.
 - A moving sun takes about 9% more drawing time, because more shadows are drawn.
 - Fireflies and glowing mushrooms, which design.md describes, are not built yet.
 
@@ -60,7 +63,7 @@ Smaller things:
 
 - Show the footprints of the player in the sand.
 - Give the conch shells a pink inside. The first attempt looked wrong.
-- Make the clouds and their shadows move.
+- Show the shadows of the clouds on the land. They are only on the distant water.
 
 ## People
 

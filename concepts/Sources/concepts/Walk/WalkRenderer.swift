@@ -12,7 +12,7 @@ private struct FrameData {
     var viewProj = M4(), prevViewProj = M4(), invViewProj = M4(), plainViewProj = M4()
     var shadow: (M4, M4, M4, M4) = (M4(), M4(), M4(), M4())
     var eye = SIMD4<Float>(), prev = SIMD4<Float>(), size = SIMD4<Float>(), cascade = SIMD4<Float>()
-    var patchBox = SIMD4<Float>(), farBox = SIMD4<Float>(), canopyBox = SIMD4<Float>()
+    var patchBox = SIMD4<Float>(), farBox = SIMD4<Float>(), canopyBox = SIMD4<Float>(), drift = SIMD4<Float>()
 }
 private struct KindData { var lodEnd = SIMD4<Float>(repeating: 0); var firstSlot: UInt32 = 0, lods: UInt32 = 0; var radius: Float = 0, midY: Float = 0 }
 private struct PlacedData { var pos: MTLPackedFloat3, angle, scale, shade: Float; var kind: UInt32, tilt: UInt32 = 0, tilt0: UInt32 = 0, butt: UInt32 = 0; var fade: Float = 1 }
@@ -104,8 +104,6 @@ final class WalkRenderer {
         depthOn = ds(.greater, true); depthSky = ds(.greaterEqual, false); depthOff = ds(.always, false); depthShadow = ds(.lessEqual, true)
         do {
             let src = try ["scene", "walk"].map { try String(contentsOf: Bundle.module.url(forResource: $0, withExtension: "metal", subdirectory: "Shaders")!, encoding: .utf8) }.joined(separator: "\n")
-            // Only the parts that shape the clouds, so that other changes keep the stored ones
-            cloudSource = (src.components(separatedBy: "static float3 daySky").first ?? src) + (src.components(separatedBy: "kernel void bakeClouds").last?.components(separatedBy: "static float3 heavens").first ?? "")
             let lib = try d.makeLibrary(source: src, options: nil)
             func rp(_ name: String, _ v: String, _ f: String?, _ colors: [MTLPixelFormat], depth: Bool = true, fading: Bool = false, cut: Bool = false) throws {
                 var on = fading, holes = cut; let k = MTLFunctionConstantValues(); k.setConstantValue(&on, type: .bool, index: 0); k.setConstantValue(&holes, type: .bool, index: 1)
@@ -426,31 +424,43 @@ final class WalkRenderer {
     /// The age of each moon: 0 is new and 0.5 is full. And the old station, while it is in the sky.
     var moonAge: Float = 0.5, smallAge: Float = 0.3, station: (along: Float, path: UInt32)?
     private var stationWas: V3?, galaxy: MTLTexture!
-    private var cloudSource = "", skyAt: Float = -1, lastHour: Float = 14.93, clouds: MTLTexture!, heavens = Heavens()
+    private var skyAt: Float = -1, skyWas: Double = -1, lastHour: Float = 14.93, clouds: MTLTexture!, heavens = Heavens()
     private func bakeClouds() {
         look.day = 1; look.contrast = 0.22; look.bloom = 0.05; look.peak = 1; setHour(); cascadeEye = cascadeEye.map { _ in V3(9e9, 0, 0) }
         clouds = texture(8192, 2048, .rgba8Unorm, mips: true, layers: 3); sky = texture(2048, 512, .rgba16Float, mips: true)
-        var L = Heavens.baked.map { v4(Heavens.onPath($0)) }
-        // This takes seconds, so the result is kept for the next start. A change of the cloud shaders makes a new one.
-        var mark: UInt64 = 1469598103934665603; for b in cloudSource.utf8 { mark = (mark ^ UInt64(b)) &* 1099511628211 }; for a in L { for k in 0..<3 { mark = (mark ^ UInt64(a[k].bitPattern)) &* 1099511628211 } }
-        let dir = out.appendingPathComponent("cache"), file = dir.appendingPathComponent("clouds-\(String(mark, radix: 16)).bin"), row = 8192 * 4, size = row * 2048 * 3, whole = MTLRegionMake2D(0, 0, 8192, 2048), kept = dev.makeBuffer(length: size)!
-        func copy(_ save: Bool) { now { cb in let e = cb.makeBlitCommandEncoder()!; for s in 0..<3 {
-            if save { e.copy(from: clouds, sourceSlice: s, sourceLevel: 0, sourceOrigin: MTLOrigin(), sourceSize: whole.size, to: kept, destinationOffset: s * size / 3, destinationBytesPerRow: row, destinationBytesPerImage: size / 3) }
-            else { e.copy(from: kept, sourceOffset: s * size / 3, sourceBytesPerRow: row, sourceBytesPerImage: size / 3, sourceSize: whole.size, to: clouds, destinationSlice: s, destinationLevel: 0, destinationOrigin: MTLOrigin()) }
-        }; e.endEncoding() } }
-        if let d = try? Data(contentsOf: file, options: .mappedIfSafe), d.count == size {
-            d.withUnsafeBytes { kept.contents().copyMemory(from: $0.baseAddress!, byteCount: size) }; copy(false)
-        } else {
-        for strip in Swift.stride(from: 0, to: 2048, by: 128) {
-            var k = UInt32(strip)
-            now { cb in let e = cb.makeComputeCommandEncoder()!; e.setComputePipelineState(compute["bakeClouds"]!); e.setTexture(clouds, index: 0); e.setBytes(&L, length: 16 * L.count, index: 0); e.setBytes(&k, length: 4, index: 1)
-                e.dispatchThreads(MTLSize(width: 8192, height: 128, depth: 1), threadsPerThreadgroup: MTLSize(width: 8, height: 8, depth: 1)); e.endEncoding() }
-        }
-        copy(true); for old in (try? FileManager.default.contentsOfDirectory(at: dir, includingPropertiesForKeys: nil)) ?? [] where old.lastPathComponent.hasPrefix("clouds-") { try? FileManager.default.removeItem(at: old) }
-        try? Data(bytesNoCopy: kept.contents(), count: size, deallocator: .none).write(to: file, options: .atomic)
-        }
         galaxy = texture(4096, 2048, .rg11b10Float); now { cb in let e = cb.makeComputeCommandEncoder()!; e.setComputePipelineState(compute["bakeGalaxy"]!); e.setTexture(galaxy, index: 0); e.dispatchThreads(MTLSize(width: 4096, height: 2048, depth: 1), threadsPerThreadgroup: MTLSize(width: 8, height: 8, depth: 1)); e.endEncoding() }
-        mipmap([clouds]); shadowMap = texture(shadowSize, shadowSize, .depth32Float, layers: 4)
+        shadowMap = texture(shadowSize, shadowSize, .depth32Float, layers: 4)
+    }
+    /// Seconds of wind so far. `skyAhead` tells the hour and the age of the moon some seconds from now. Without it, as in test
+    /// pictures, the clouds stand still.
+    var cloudClock: Double = 0, skyAhead: ((Double) -> (hour: Float, moonAge: Float))?
+    private static let cloudStep = 6.0, cloudRows = 2048
+    private static func drift(_ seconds: Double) -> V2 { V2(Float(seconds * 46), Float(seconds * -25)) }
+    /// The three versions of the clouds: which one it is, how many rows are drawn, and its lights.
+    private var versions = [(id: Int, rows: Int, L: [SIMD4<Float>])](repeating: (-1, 0, []), count: 3), stillSky: (hour: Float, moonAge: Float, clock: Double) = (-1, -1, -1), cloudWas: Double = 0
+    private func bake(_ s: Int, to rows: Int, _ cb: MTLCommandBuffer) {
+        guard rows > versions[s].rows else { return }
+        var at = SIMD2<UInt32>(UInt32(versions[s].rows), UInt32(s)), L = versions[s].L; let e = cb.makeComputeCommandEncoder()!
+        e.setComputePipelineState(compute["bakeClouds"]!); e.setTexture(clouds, index: 0); e.setBytes(&L, length: 16 * L.count, index: 0); e.setBytes(&at, length: 8, index: 1)
+        e.dispatchThreads(MTLSize(width: clouds.width, height: rows - versions[s].rows, depth: 1), threadsPerThreadgroup: MTLSize(width: 8, height: 4, depth: 1)); e.endEncoding(); versions[s].rows = rows
+        if rows == Self.cloudRows { let b = cb.makeBlitCommandEncoder()!; b.generateMipmaps(for: clouds.makeTextureView(pixelFormat: clouds.pixelFormat, textureType: .type2DArray, levels: 0..<clouds.mipmapLevelCount, slices: s..<(s + 1))!); b.endEncoding() }
+    }
+    private func bakeNow(_ s: Int) { while versions[s].rows < Self.cloudRows { now { bake(s, to: min(Self.cloudRows, versions[s].rows + 256), $0) } } }
+    /// Clouds take too long to draw in one frame. So the next version is always being drawn, a few rows each frame. Until it is
+    /// needed, the wind moves the last two versions, and one blends into the other.
+    private func moveClouds(_ cb: MTLCommandBuffer) {
+        let step = Self.cloudStep, here = Self.drift(cloudClock), since = here - Self.drift(cloudWas); cloudWas = cloudClock
+        heavens.wind = length(since) < 50 ? SIMD4(lowHalf: since, highHalf: .zero) : .zero
+        guard let skyAhead else {
+            if stillSky != (hour, moonAge, cloudClock) { stillSky = (hour, moonAge, cloudClock); versions[0] = (-1, 0, Heavens.cloudLights(hour, moonAge) + [SIMD4(lowHalf: here, highHalf: .zero)]); bakeNow(0) }
+            heavens.flow = .zero; heavens.shift = .zero; return
+        }
+        let n = Int(floor(cloudClock / step)), part = cloudClock / step - Double(n)
+        func begin(_ s: Int, _ id: Int) { let t = Double(id) * step, a = skyAhead(t - cloudClock); versions[s] = (id, 0, Heavens.cloudLights(a.hour, a.moonAge) + [SIMD4(lowHalf: Self.drift(t), highHalf: .zero)]) }
+        func slot(_ id: Int, not other: Int) -> Int { if let s = versions.firstIndex(where: { $0.id == id }) { return s }; let s = (0..<3).first { $0 != other && !(n...n + 1).contains(versions[$0].id) }!; begin(s, id); return s }
+        stillSky.hour = -1; let a = slot(n, not: -1); bakeNow(a); let b = slot(n + 1, not: a); bakeNow(b)
+        let c = 3 - a - b; if versions[c].id != n + 2 { begin(c, n + 2) }; bake(c, to: min(Self.cloudRows, Int(part / 0.92 * Double(Self.cloudRows))), cb)
+        heavens.flow = SIMD4(Float(a), Float(b), Float(part), 0); heavens.shift = SIMD4(lowHalf: here - Self.drift(Double(n) * step), highHalf: here - Self.drift(Double(n + 1) * step))
     }
     /// True if the light moved since the last frame.
     @discardableResult private func setHour() -> Bool {
@@ -569,7 +579,7 @@ final class WalkRenderer {
 
         // Near shadows follow every frame. While the sun moves, the others take turns, one every second frame.
         // While it is still, far ones are redrawn only after walking some distance.
-        let moved = setHour(), turn = [1, 0, 2, 0, 1, 0, 3, 0][frameNo % 8]
+        F.drift = SIMD4(lowHalf: Self.drift(cloudClock), highHalf: .zero); let moved = setHour(), turn = [1, 0, 2, 0, 1, 0, 3, 0][frameNo % 8]
         let L = V3(look.keyDir.x, look.keyDir.y, look.keyDir.z), sx = normalize(cross(V3(0, 1, 0), L)), sy = cross(L, sx)
         var fresh: [Int] = [], budget = 1
         for c in 0..<4 {
@@ -592,8 +602,9 @@ final class WalkRenderer {
         } }
         let cp = MTLComputePassDescriptor()
         if let i = stage("choose") { let a = cp.sampleBufferAttachments[0]!; a.sampleBuffer = samples; a.startOfEncoderSampleIndex = i; a.endOfEncoderSampleIndex = i + 1 }
-        if skyAt != hour {
-            skyAt = hour; let k = cb.makeComputeCommandEncoder()!; k.setComputePipelineState(compute["smallSky"]!); k.setTexture(sky, index: 0); k.setTexture(clouds, index: 1); k.setBytes(&heavens, length: MemoryLayout<Heavens>.stride, index: 0)
+        moveClouds(cb)
+        if skyAt != hour || skyWas != cloudClock {
+            skyAt = hour; skyWas = cloudClock; let k = cb.makeComputeCommandEncoder()!; k.setComputePipelineState(compute["smallSky"]!); k.setTexture(sky, index: 0); k.setTexture(clouds, index: 1); k.setBytes(&heavens, length: MemoryLayout<Heavens>.stride, index: 0)
             k.dispatchThreads(MTLSize(width: sky.width, height: sky.height, depth: 1), threadsPerThreadgroup: MTLSize(width: 8, height: 8, depth: 1)); k.endEncoding(); let b = cb.makeBlitCommandEncoder()!; b.generateMipmaps(for: sky); b.endEncoding()
         }
         let ce = cb.makeComputeCommandEncoder(descriptor: cp)!

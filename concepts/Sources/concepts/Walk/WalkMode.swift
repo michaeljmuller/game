@@ -43,6 +43,13 @@ func walkMode() {
                 r.hour = h; r.cut(); for k in 0..<14 { r.draw(cam, time: 20 + Float(k) / 60, into: t) }; r.save(t, out.appendingPathComponent(String(format: "day-%@-%04.0f.png", name, h * 100)))
             }
         }
+    case "clouds":
+        // The clouds as the wind moves them, with a day that lasts as long as in the game
+        let t = r.target(1280, 720); r.resize(1280, 720, scale: 1); let look = stand(2, 4, -1.75, 0.32), all = stride(from: 0, to: 24.001, by: 1.0 / 30)
+        for (k, s) in all.enumerated() {
+            r.hour = Day.hour(s); r.moonAge = Day.moon(s); r.cloudClock = s; r.skyAhead = { (Day.hour(max(0, s + $0)), Day.moon(max(0, s + $0))) }; r.draw(look, time: Float(s), into: t)
+            if k % 30 == 0 || (150...210).contains(k) && k % 5 == 0 { r.save(t, out.appendingPathComponent(String(format: "clouds-%05.2f.png", s))) }
+        }
     case "moons":
         // Close pictures of the moon by age, then the galaxy without a moon, then the station by night and by day
         let t = r.target(1280, 720); r.resize(1280, 720, scale: 1); let sea = stand(-60, 10, 0, 0)
@@ -58,7 +65,7 @@ func walkMode() {
         let n = 480
         for k in 0..<n {
             let s = Float(k) / Float(n) * Float(path.count - 1), i = min(Int(s), path.count - 2), p = path[i] + (path[i + 1] - path[i]) * (s - Float(i))
-            if !args.contains("still") { r.hour = Day.hour(Double(k) / Double(n) * Day.seconds) }       // one whole day, because the sun always moves in the game
+            if !args.contains("still") { r.hour = Day.hour(Double(k) / Double(n) * Day.seconds); r.cloudClock = Double(k) / 60; r.skyAhead = { s in (Day.hour((Double(k) + s * 60) / Double(n) * Day.seconds), 0) } }       // one whole day, because the sun always moves in the game
             r.draw(stand(p.x, p.y, 0.28 + 0.5 * sinf(s * 1.3), 0.02), time: Float(k) / 60, into: t)
         }
         let ms = r.timings.dropFirst(20).sorted()

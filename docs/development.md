@@ -73,7 +73,8 @@ The other important files are:
 - `../rules/Sources/IslandRules/Day.swift` holds the length of a day, the phases of the moons
   and the times when the station passes. Reading it spoils a surprise.
 - `Walk/Heavens.swift` holds the paths of the sun and the moons, and the colors of the sky at
-  each hour. The first start after a change to the clouds takes a few seconds longer.
+  each hour. `moveClouds` in `WalkRenderer.swift` moves the clouds: it always draws their next
+  version, a few rows in each frame. `walk clouds` saves pictures of 24 seconds of it.
 - `Walk/Woods.swift` shows what the rules decide: trees that shudder, fall and break.
 - `Walk/Timber.swift` makes the stumps and logs from the shapes of the trees.
 - `Walk/Hands.swift` holds the shape and the movement of the hand and the axe.

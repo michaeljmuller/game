@@ -60,15 +60,16 @@ static float cloudDensity(float3 p, int oct) {
     return saturate((shape + cover - 0.10 - 0.42 * a * a) * 7) * smoothstep(0.0, 0.07, a);
 }
 // Cloud for the walk: torn, wispy edges, and a low bank along the horizon.
-static float walkCloud(float3 p, int oct) {
+// The wind moves it, and it slowly changes shape on the way. drift is how far the wind blew so far, in metres.
+static float walkCloud(float3 p, int oct, float2 drift = 0) {
     float a = (p.y - 1100) / 1000;
     if (a < 0 || a > 1) return 0;
-    float far = smoothstep(9000.0, 24000.0, length(p.xz));
+    float far = smoothstep(9000.0, 24000.0, length(p.xz)), age = length(drift); p.xz -= drift;
     float cover = vnoise(float3(p.x * 0.00022 + 3.7, 2, p.z * 0.00022)) * mix(0.36, 0.10, far) + 0.34 * far * vnoise(float3(p.x * 0.00006, 9, p.z * 0.00006)) - mix(0.39, 0.265, far);
-    float shape = fbm(p * float3(0.00125, 0.0017, 0.00125), min(oct, 5));
+    float shape = fbm((p + float3(0, age * 0.025, 0)) * float3(0.00125, 0.0017, 0.00125), min(oct, 5));
     if (far > 0) shape = mix(shape, fbm(p * float3(0.00042, 0.0012, 0.00042) + 3, min(oct, 6)), far);
     float k = shape + cover - 0.10 - 0.42 * a * a;
-    if (oct > 5) { float q = fbm(p * 0.0062 + 7, 4); k -= (0.045 + 0.10 * a) * (0.35 + abs(q) * 2.2); }
+    if (oct > 5) { float q = fbm((p + float3(0, age * 0.06, 0)) * 0.0062 + 7, 4); k -= (0.045 + 0.10 * a) * (0.35 + abs(q) * 2.2); }
     return saturate(k * 6.5) * smoothstep(0.0, 0.07, a);
 }
 static float3 daySky(float3 d, constant Uniforms &U, uint seed) {
