@@ -7,7 +7,6 @@ import SwiftUI
     @Published var poses: HandPoses { didSet { stage.poses = poses; dirty = true } }
     @Published var axe = false { didSet { stage.axe = axe } }
     @Published var look = HandLook.around { didSet { stage.look = look } }
-    @Published var old = false { didSet { stage.old = old } }
     @Published var note = ""
     var dirty = false
     init(_ s: HandStage) { stage = s; poses = s.poses }
@@ -45,7 +44,6 @@ private struct HandView: View {
             Picker("Pose", selection: $bench.axe) { Text("Fist").tag(false); Text("Axe").tag(true) }.pickerStyle(.segmented)
             Picker("View", selection: $bench.look) { Text("Around").tag(HandLook.around); Text("At rest").tag(HandLook.rest); Text("Hit").tag(HandLook.hit) }.pickerStyle(.segmented)
             HStack { ForEach([("Back", V2(0, 0)), ("Palm", V2(.pi, 0)), ("Front", V2(-.pi / 2, 0)), ("Thumb", V2(0.6, 0.9))], id: \.0) { v in Button(v.0) { bench.look = .around; bench.stage.turn = v.1 } } }.controlSize(.small)
-            Toggle("Show the hand that is in the game now", isOn: $bench.old)
             Text("Drag to turn the hand. Scroll to zoom.").font(.callout).foregroundStyle(.secondary)
             ForEach(["Thumb", "Index finger", "Middle finger", "Ring finger", "Little finger", "Hand"] + (bench.axe ? ["On the handle"] : []), id: \.self) { group in
                 Text(group).font(.headline).padding(.top, 5)

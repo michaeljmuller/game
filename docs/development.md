@@ -77,7 +77,8 @@ The other important files are:
   version, a few rows in each frame. `walk clouds` saves pictures of 24 seconds of it.
 - `Walk/Woods.swift` shows what the rules decide: trees that shudder, fall and break.
 - `Walk/Timber.swift` makes the stumps and logs from the shapes of the trees.
-- `Walk/Hands.swift` holds the shape and the movement of the hand and the axe.
+- `Walk/Hands.swift` holds the movement of the hand, and the shape and movement of the axe.
+  The shape of the hand is in `Hand/HandModel.swift`.
 - `Walk/Hard.swift` finds what a swing hits that cannot be cut: metal, stone, dead wood or
   the ground. Each has its own sound, and the axe bounces off. A swing that meets nothing
   goes all the way through.
@@ -189,7 +190,9 @@ to `concepts/hand.json`.
 `hand shots` saves pictures of both poses from all sides. Add `fist` or `grip` for only one.
 Add `start` for the built-in poses instead of the saved ones.
 
-The game does not use this hand yet. It still draws the one in `Walk/Hands.swift`.
+The game draws the same hand. It reads the saved poses when it starts. A build puts a copy of
+the arm and the poses inside the program, through the links in `Sources/concepts/Models`. The
+program uses that copy of the poses when it runs outside the folder `concepts`.
 
 - `Hand/HandModel.swift` bends the arm in `assets/models/makehuman`. It evens out
   pinched skin, and presses fingers flat where they touch each other or the palm.

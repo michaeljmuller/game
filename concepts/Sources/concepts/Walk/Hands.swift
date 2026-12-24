@@ -68,55 +68,8 @@ struct Hands {
     // MARK: Shapes
 
     /// The skin is painted by height, as on the man on the beach, so the hand is made at the height of an arm.
+    /// `Hand/HandModel.swift` makes the hand itself.
     static let rest = V3(0, 1.2, 0)
-    /// Distance from the hand, then half the width and half the thickness of the arm there
-    private static let arm: [V3] = [V3(0, 0.014, 0.0030), V3(0.040, 0.0150, 0.0035), V3(0.066, 0.0262, 0.0140), V3(0.085, 0.0288, 0.0186), V3(0.105, 0.0293, 0.0205), V3(0.130, 0.0300, 0.0230), V3(0.170, 0.0312, 0.0256), V3(0.210, 0.0324, 0.0280), V3(0.250, 0.0334, 0.0300), V3(0.300, 0.0338, 0.0314), V3(0.380, 0.0338, 0.0322), V3(0.980, 0.0380, 0.0380)]
-    /// The lengths and joints are those of a real hand. Each finger is a coil of three bones: down from the knuckle, back
-    /// under the hand, and up into the palm. `closed` is a clenched fist, and otherwise the hand holds a handle.
-    static func fist(closed: Bool) -> PersonShape.Shape {
-        typealias S = PersonShape
-        struct Finger { var y: Float, knuckle: V2, r: Float, size: Float }
-        let fingers = [Finger(y: 0.0290, knuckle: V2(0.0200, 0.0100), r: 0.0098, size: 0.97), Finger(y: 0.0098, knuckle: V2(0.0240, 0.0120), r: 0.0101, size: 1.03), Finger(y: -0.0092, knuckle: V2(0.0190, 0.0100), r: 0.0095, size: 0.97), Finger(y: -0.0268, knuckle: V2(0.0105, 0.0060), r: 0.0084, size: 0.80)]
-        // From each joint to the next, forward and up, in metres
-        let bones: [V2] = closed ? [V2(0.0125, -0.0415), V2(-0.0215, -0.0100), V2(-0.0015, 0.0190)] : [V2(0.0190, -0.0370), V2(-0.0190, -0.0190), V2(-0.0220, 0.0030)]
-        let thumb: [V3] = closed ? [V3(-0.060, 0.018, -0.010), V3(-0.0215, 0.0330, -0.0340), V3(0.0035, 0.0285, -0.0535), V3(0.0215, 0.0115, -0.0560)] : [V3(-0.060, 0.018, -0.010), V3(-0.0220, 0.0345, -0.0350), V3(0.0010, 0.0310, -0.0570), V3(0.0210, 0.0160, -0.0635)]
-        func solid(_ P: V3) -> Float {
-            let p = P - rest
-            // The arm is flat at the wrist, and gets thick and round towards the elbow.
-            let t = max(0, -p.x), n = Self.arm.lastIndex { $0.x <= t } ?? 0, a = Self.arm[n], b = Self.arm[min(n + 1, Self.arm.count - 1)], f = b.x > a.x ? min(1, (t - a.x) / (b.x - a.x)) : 0, g = a + (b - a) * f
-            let e = V2(p.y - 0.001 + 0.048 * t, p.z - 0.003 + 0.006 * min(t, 0.5)), k0 = simd_length(e / V2(g.y, g.z)), k1 = simd_length(e / V2(g.y * g.y, g.z * g.z))
-            var d = max(k1 > 1e-6 ? k0 * (k0 - 1) / k1 : -g.z, p.x + 0.040)
-            d = S.melt(d, S.ball(p, V3(-0.092, -0.0235, 0.0125), V3(0.010, 0.0060, 0.0075)), 0.014)
-            // The flat of the hand: one bone for each finger, spread like a fan, with the flesh of the palm below
-            for q in fingers {
-                let m = V3(q.knuckle.x, q.y, q.knuckle.y), w = V3(-0.064, q.y * 0.60, 0.0055)
-                d = S.melt(d, S.limb(p, w, m - V3(0.004, 0, 0.0015), 0.0110, q.r * 0.96), 0.014)
-                d = S.melt(d, S.limb(p, w - V3(0, 0, 0.007), V3(q.knuckle.x - 0.013, q.y * 0.93, -0.0040), 0.0115, 0.0100), 0.012)
-            }
-            // The flesh at the root of the thumb, and the thin web between the thumb and the first finger
-            d = S.melt(d, S.limb(p, V3(-0.056, 0.012, -0.011), V3(-0.026, 0.022, -0.022), 0.0115, 0.0105), 0.010)
-            d = S.melt(d, S.limb(p, thumb[0], thumb[1], 0.0105, 0.0118), 0.009)
-            d = S.melt(d, S.limb(p, V3(-0.030, 0.0265, -0.018), V3(-0.010, 0.0265, -0.012), 0.0065, 0.0065), 0.008)
-            if closed { d = S.melt(d, S.limb(p, V3(-0.0085, -0.018, -0.0200), V3(-0.0085, 0.0200, -0.0205), 0.0115, 0.0130), 0.007) }        // the palm swells around the fingertips
-            var all: Float = 9
-            for q in fingers {
-                let k = V3(q.knuckle.x, q.y, q.knuckle.y); func next(_ a: V3, _ v: V2, _ y: Float) -> V3 { V3(a.x + v.x * q.size, y, a.z + v.y * q.size) }
-                let one = next(k, bones[0], q.y * 0.97), two = next(one, bones[1], q.y * 0.95), three = next(two, bones[2], q.y * 0.93)
-                var c = S.limb(p, k, one, q.r * 1.05, q.r * 0.97); c = S.melt(c, S.ball(p, k + V3(0.0005, 0, 0.0008), V3(repeating: q.r * 1.12)), 0.004)                    // the knuckle
-                c = S.melt(c, S.limb(p, one, two, q.r * 0.99, q.r * 0.92), 0.0025); c = S.melt(c, S.limb(p, two, three, q.r * 0.92, q.r * 0.84), 0.0025)
-                // Fingers touch, but they do not grow together.
-                d = S.melt(d, S.limb(p, k - V3(0.012, 0, 0.001), k, q.r, q.r * 1.05), 0.005); all = S.melt(all, c, 0.0024)
-            }
-            d = S.melt(d, all, 0.0030)
-            // The thumb is short and thick, and widest at its last joint.
-            var u = S.limb(p, thumb[1], thumb[2], 0.0122, 0.0114); u = S.melt(u, S.ball(p, thumb[1], V3(repeating: 0.0128)), 0.005); u = S.melt(u, S.ball(p, thumb[2], V3(repeating: 0.0123)), 0.004)
-            u = S.melt(u, S.limb(p, thumb[2], thumb[3], 0.0121, 0.0104), 0.003)
-            return S.melt(d, u, 0.0030)
-        }
-        var s = PersonShape.skin(rest + V3(-1.02, -0.10, -0.080), rest + V3(0.060, 0.060, 0.055), 0.0012, .skin, solid)
-        for k in s.v.indices { s.v[k].bones = (0, 0); s.v[k].weight = 1 }
-        return s
-    }
     /// An axe from the wreck: a branch for a handle, a piece of painted wing for the head, and vines that tie them together.
     static func axe() -> Mesh {
         var m = Mesh(); let grip = V3(0.0125, 0, -0.0215)

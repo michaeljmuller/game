@@ -6,16 +6,16 @@ enum HandLook: Hashable { case around, rest, hit }
 
 /// Draws the hand on the beach, with the renderer of the game.
 final class HandStage {
-    let r: WalkRenderer, model: HandModel, open: Camera; var poses = HandPoses.load(), saved = HandPoses.load(), axe = false, look = HandLook.around, turn = V2(0.6, 0.9), old = false, millis = 0.0, zoom: Float = 1
+    let r: WalkRenderer, model: HandModel, open: Camera; var poses = HandPoses.load(), saved = HandPoses.load(), axe = false, look = HandLook.around, turn = V2(0.6, 0.9), millis = 0.0, zoom: Float = 1
     init() {
         let world = beachWorld(groundMeshes: false); r = WalkRenderer(world: world); r.people = []
-        do { model = try HandModel() } catch { fail("Cannot read the arm: \(error.localizedDescription). Run this from the folder concepts.") }
+        do { model = try HandModel() } catch { fail("Cannot read the arm: \(error.localizedDescription).") }
         open = Camera(eye: V3(0, max(r.ground(V2(0, 0)), -1.1) + 1.7, 0), yaw: 0.05, pitch: 0.02); update()
     }
     func update() { let t = Date(); for a in [false, true] { r.setHand(model.shape(a ? poses.grip : poses.fist), axe: a) }; millis = Date().timeIntervalSince(t) * 1000 }
     /// Places the hand, and returns the view to draw.
     func place() -> Camera {
-        var v = open; r.oldHand = old
+        var v = open
         if look == .around {
             v.fov = 34 / zoom; v.pitch = -0.35
             let F = V3(sinf(v.yaw) * cosf(v.pitch), sinf(v.pitch), -cosf(v.yaw) * cosf(v.pitch)), R = V3(cosf(v.yaw), 0, sinf(v.yaw)), U = cross(R, F)

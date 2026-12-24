@@ -6,7 +6,7 @@ let package = Package(
     platforms: [.macOS(.v14)],
     dependencies: [.package(path: "../rules")],
     targets: [
-        .executableTarget(name: "concepts", dependencies: [.product(name: "IslandRules", package: "rules")], resources: [.copy("Shaders")],
+        .executableTarget(name: "concepts", dependencies: [.product(name: "IslandRules", package: "rules")], resources: [.copy("Shaders"), .copy("Models/right-arm.json"), .copy("Models/hand.json")],
                           swiftSettings: [.unsafeFlags(["-Ounchecked"], .when(configuration: .release))])
     ]
 )

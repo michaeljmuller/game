@@ -48,8 +48,7 @@ Day and night:
 
 The hand of the player:
 
-- Use the hand from the hand window in the game, when Mike likes it. The arm and `hand.json`
-  must then be part of the program, because the game must run without the project folder.
+- With the axe at rest, the hand is below the view, so that only the axe shows.
 - The man on the beach can get the same hands.
 
 Smaller things:

@@ -22,7 +22,9 @@
       "5 middle" : 71.21883,
       "5 side" : 3,
       "5 tip" : 67.38274,
-      "cup" : 5
+      "cup" : 5,
+      "wrist" : -14,
+      "wrist side" : -10
     }
   },
   "grip" : {

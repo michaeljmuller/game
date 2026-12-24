@@ -18,12 +18,16 @@ struct HandPose: Codable, Equatable {
     }()
 }
 
-/// Both poses that the game needs. They are kept in hand.json.
+/// Both poses that the game needs. They are kept in hand.json. The program holds a copy from the last build, for when it
+/// runs without the project folder.
 struct HandPoses: Codable, Equatable {
     var fist = HandPose(bends: ["1 across": 34, "1 lean": 2, "1 middle": 26, "1 side": -14, "1 tip": 48, "1 turn": 2, "2 knuckle": 66, "2 middle": 98, "2 side": -6, "2 tip": 62, "3 knuckle": 67, "3 middle": 100, "3 tip": 62, "4 knuckle": 68, "4 middle": 98, "4 side": 1, "4 tip": 60, "5 knuckle": 64, "5 middle": 94, "5 side": 3, "5 tip": 58, "cup": 5])
     var grip = HandPose(bends: ["1 across": 13.1, "1 lean": -2.4, "1 middle": 31.2, "1 side": 3.7, "1 tip": 32.1, "1 turn": -3.2, "2 knuckle": 61.6, "2 middle": 42.5, "2 side": -3.4, "2 tip": 31.3, "3 knuckle": 59.2, "3 middle": 60.9, "3 side": -0.2, "3 tip": 28.2, "4 knuckle": 56.8, "4 middle": 56.3, "4 side": -0.6, "4 tip": 21.6, "5 knuckle": 43.6, "5 middle": 52.6, "5 side": -1.6, "5 tip": 14.4, "away": 7, "cup": -3.8, "forward": 36, "slant": 12.8])
     static let file = URL(fileURLWithPath: "hand.json")
-    static func load() -> HandPoses { (try? Data(contentsOf: file)).flatMap { try? JSONDecoder().decode(HandPoses.self, from: $0) } ?? HandPoses() }
+    static func load() -> HandPoses {
+        for u in [file, Bundle.module.url(forResource: "hand", withExtension: "json")].compactMap({ $0 }) { if let p = (try? Data(contentsOf: u)).flatMap({ try? JSONDecoder().decode(HandPoses.self, from: $0) }) { return p } }
+        return HandPoses()
+    }
     func save() throws { let e = JSONEncoder(); e.outputFormatting = [.prettyPrinted, .sortedKeys]; try e.encode(self).write(to: Self.file) }
 }
 
@@ -65,8 +69,8 @@ final class HandModel {
         }
     }
 
-    init(_ url: URL = URL(fileURLWithPath: "../assets/models/makehuman/right-arm.json")) throws {
-        let f = try JSONDecoder().decode(File.self, from: Data(contentsOf: url)); func v(_ a: [Float]) -> V3 { V3(a[0], a[1], a[2]) }
+    init() throws {
+        let url = Bundle.module.url(forResource: "right-arm", withExtension: "json")!, f = try JSONDecoder().decode(File.self, from: Data(contentsOf: url)); func v(_ a: [Float]) -> V3 { V3(a[0], a[1], a[2]) }
         bones = f.bones.map { Bone(name: $0.name, parent: $0.parent, head: v($0.head), tail: v($0.tail), bend: -v($0.axis)) }
         var P = f.points.map(v); let shoulder = bones[0], up = normalize(shoulder.head - shoulder.tail); for i in P.indices { P[i] += up * 2.4 * max(0, dot(P[i] - shoulder.tail, up)) }        // longer than a real arm, so that its end never shows
         points = P; weights = f.weights.map { $0.map { (Int($0[0]), $0[1]) } }

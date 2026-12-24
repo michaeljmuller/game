@@ -289,20 +289,18 @@ final class WalkRenderer {
         let m = Hands.axe(); axeV = dev.makeBuffer(bytes: m.v, length: m.v.count * MemoryLayout<Vertex>.stride)!; axeI = dev.makeBuffer(bytes: m.i, length: m.i.count * 4)!; axeCount = m.i.count
         bitBufs = (0..<3).map { _ in dev.makeBuffer(length: Self.maxBits * MemoryLayout<Bit>.stride)! }
     }
-    /// Replaces the hand with another shape. `oldHand` shows the usual one again. Only the hand window uses this.
+    /// Sets the shape of the hand, as a fist or around the handle of the axe
     func setHand(_ s: PersonShape.Shape, axe: Bool) {
-        let v = s.v.map(PersonVertex.init); newHand[axe ? 1 : 0] = (dev.makeBuffer(bytes: v, length: v.count * MemoryLayout<PersonVertex>.stride)!, dev.makeBuffer(bytes: s.i, length: s.i.count * 4)!, s.i.count)
+        let v = s.v.map(PersonVertex.init); hand[axe ? 1 : 0] = (dev.makeBuffer(bytes: v, length: v.count * MemoryLayout<PersonVertex>.stride)!, dev.makeBuffer(bytes: s.i, length: s.i.count * 4)!, s.i.count)
     }
-    var oldHand = false
-    private var newHand: [(v: MTLBuffer, i: MTLBuffer, count: Int)?] = [nil, nil]
+    private var hand: [(v: MTLBuffer, i: MTLBuffer, count: Int)?] = [nil, nil]
     private func drawHeld(_ e: MTLRenderCommandEncoder) {
         if let h = held {
             // Nearest part of the depth range, so that leaves and trunks never cut through the hand
             e.setViewport(MTLViewport(originX: 0, originY: 0, width: Double(w), height: Double(self.h), znear: 0.7, zfar: 1)); defer { e.setViewport(MTLViewport(originX: 0, originY: 0, width: Double(w), height: Double(self.h), znear: 0, zfar: 1)) }
             let p = (personBufs[frameNo % 3].contents() + 15 * Self.personStride).assumingMemoryBound(to: M4.self), n = Bone.allCases.count; for b in 0..<n { p[b] = h.hand; p[b + n] = prevPlain == nil ? h.hand : h.oldHand }; p[n * 2] = M4(0)
-            let m = personMesh[h.axe ? 4 : 3]; e.setRenderPipelineState(render["person"]!); e.setVertexBuffer(personV, offset: 0, index: 1); e.setVertexBuffer(personBufs[frameNo % 3], offset: 15 * Self.personStride, index: 2)
-            if let k = newHand[h.axe ? 1 : 0], !oldHand { e.setVertexBuffer(k.v, offset: 0, index: 1); e.drawIndexedPrimitives(type: .triangle, indexCount: k.count, indexType: .uint32, indexBuffer: k.i, indexBufferOffset: 0) }
-            else { e.drawIndexedPrimitives(type: .triangle, indexCount: m.count, indexType: .uint32, indexBuffer: personI, indexBufferOffset: m.start * 4, instanceCount: 1, baseVertex: m.base, baseInstance: 0) }
+            e.setRenderPipelineState(render["person"]!); e.setVertexBuffer(personBufs[frameNo % 3], offset: 15 * Self.personStride, index: 2)
+            if let k = hand[h.axe ? 1 : 0] { e.setVertexBuffer(k.v, offset: 0, index: 1); e.drawIndexedPrimitives(type: .triangle, indexCount: k.count, indexType: .uint32, indexBuffer: k.i, indexBufferOffset: 0) }
             if h.axe { var t = [h.tool, prevPlain == nil ? h.tool : h.oldTool]; e.setRenderPipelineState(render["held"]!); e.setVertexBuffer(axeV, offset: 0, index: 1); e.setVertexBytes(&t, length: 128, index: 2); e.drawIndexedPrimitives(type: .triangle, indexCount: axeCount, indexType: .uint32, indexBuffer: axeI, indexBufferOffset: 0) }
         }
         let n = min(bits.count, Self.maxBits); if n == 0 { return }
@@ -498,10 +496,15 @@ final class WalkRenderer {
     private static let personStride = (Bone.allCases.count * 2 + 1) * 64
     private var personShapes = [PersonShape.Shape](repeating: .init(), count: 3); private let personWork = DispatchGroup()
     /// Makes the shape while the other objects load, because it takes a few seconds.
-    private func startPeople() { for k in 0..<3 { DispatchQueue.global(qos: .userInitiated).async(group: personWork) { [self] in let s = PersonShape.make(rough: [1, 2.2, 4][k]); objc_sync_enter(self); personShapes[k] = s; objc_sync_exit(self) } } }
+    private var handShapes = [PersonShape.Shape]()
+    private func startPeople() {
+        DispatchQueue.global(qos: .userInitiated).async(group: personWork) { [self] in
+            do { let m = try HandModel(), p = HandPoses.load(); handShapes = [m.shape(p.fist), m.shape(p.grip)] } catch { fail("Cannot read the arm: \(error.localizedDescription)") }
+        }
+        for k in 0..<3 { DispatchQueue.global(qos: .userInitiated).async(group: personWork) { [self] in let s = PersonShape.make(rough: [1, 2.2, 4][k]); objc_sync_enter(self); personShapes[k] = s; objc_sync_exit(self) } } }
     private func loadPeople() {
         var shapes = [PersonShape.Shape](repeating: .init(), count: 3)
-        personWork.wait(); shapes = personShapes + [Hands.fist(closed: true), Hands.fist(closed: false)]; personShapes = []
+        personWork.wait(); shapes = personShapes; personShapes = []; for (k, s) in handShapes.enumerated() { setHand(s, axe: k == 1) }; handShapes = []
         var v: [PersonVertex] = [], i: [UInt32] = []
         for s in shapes { personMesh.append((i.count, s.i.count, v.count)); i += s.i; v += s.v.map(PersonVertex.init) }
         personV = dev.makeBuffer(bytes: v, length: v.count * MemoryLayout<PersonVertex>.stride)!; personI = dev.makeBuffer(bytes: i, length: i.count * 4)!; personBufs = (0..<3).map { _ in dev.makeBuffer(length: 16 * Self.personStride)! }
