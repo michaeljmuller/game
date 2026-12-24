@@ -866,7 +866,7 @@ fragment Pixel personFragment(PersonOut in [[stage_in]], constant Frame &F [[buf
         c = mix(c, float3(0.36, 0.17, 0.095), (own ? 0.10 : 0.30) * spots * smoothstep(0.0016, 0.0005, px));
         c *= 1 - (own ? 0.03 : 0.13) * pore * smoothstep(0.10, 0.55, vnoise(l * (own ? 2300 : 1100)));
         blood = 1; s.gloss = 0.42 * (0.75 + 0.6 * patchy); s.rough = 0.52 + 0.12 * red;
-        if (own) { c = mix(c, float3(0.83, 0.60, 0.51), 0.85 * nail); blood = 1 - 0.7 * nail; s.gloss = mix(s.gloss, 1.1, nail); s.rough = mix(s.rough, 0.24, nail); }
+        if (own) { c = mix(c, float3(0.80, 0.56, 0.47), 0.8 * nail); blood = 1 - 0.5 * nail; s.gloss = mix(s.gloss, 0.55, nail); s.rough = mix(s.rough, 0.36, nail); }
         if (l.y > 1.50) {
             // The face is open to the bright sand, so the shade beside the nose stays light. Under the chin it stays dark.
             hollow = mix(hollow, 1.0, 0.62 * smoothstep(-0.105, -0.080, h.y) * smoothstep(0.035, 0.060, h.x));
@@ -892,7 +892,7 @@ fragment Pixel personFragment(PersonOut in [[stage_in]], constant Frame &F [[buf
         } else if (l.y < 0.92 && l.y > 0.66 && abs(l.z) > 0.15) {
             c = mix(c, float3(0.58, 0.26, 0.19), 0.25 * smoothstep(0.80, 0.74, l.y));
         } else if (l.y < 0.60) { c = mix(c, c * float3(0.70, 0.66, 0.62), fine * 0.26 * smoothstep(0.55, 0.85, vnoise(float3(l.x * 260 + l.y * 30, l.y * 34, l.z * 260)) * 0.5 + 0.5)); }   // hair on the legs
-        s.albedo = c; s.n = bump(l, n, 820, 0.10 * pore, 2); break; }
+        s.albedo = c; s.n = own ? bump(l, n, 1900, 0.025 * pore * (1 - nail), 2) : bump(l, n, 820, 0.10 * pore, 2); break; }
     case 1: {
         float weave = sin(l.y * 2600) * sin((l.x + l.z * side) * 2600), slub = vnoise(float3(l.x * 60, l.y * 900, l.z * 60));
         s.albedo = float3(0.30, 0.47, 0.62) * (0.96 + 0.05 * vnoise(l * 12) + 0.05 * yarn * weave + 0.06 * fine * slub); s.gloss = 0.15; s.rough = 0.75; s.translucent = 0;

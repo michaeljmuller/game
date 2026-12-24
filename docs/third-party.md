@@ -75,7 +75,7 @@ MakeHuman base mesh, by the MakeHuman community:
 - Made from: `3dobjs/base.obj`, `rigs/default.mhskel`, `rigs/default_weights.mhw` and
   `targets/macrodetails/caucasian-male-young.target`, all in `makehuman/data`.
 - Changes: only the right arm was kept, with the shape of a young man. It was turned and
-  scaled so that the hand is 19 cm long.
+  scaled so that the hand is 19 cm long. The faces that form the nails were marked.
 - Commercial use is permitted.
 
 ## Studied, not used

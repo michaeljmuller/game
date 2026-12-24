@@ -42,6 +42,8 @@ func handMode() {
             stage.axe = axe; let kind = axe ? "grip" : "fist"
             func shot(_ name: String, _ W: Int, _ H: Int) { if args.count > 2 && !args.contains(kind) { return }; let t = r.target(W, H), v = stage.place(); r.resize(W, H, scale: 1); r.cut(); for k in 0..<14 { r.draw(v, time: 20 + Float(k) / 60, into: t) }; r.save(t, out.appendingPathComponent("hand-\(kind)-\(name).png")) }
             stage.look = .around; for (k, a) in [V2(0, 0), V2(4.2, 0.5), V2(3.14, 0), V2(-1.57, 0), V2(0.6, 0.9), V2(2.6, 0.7)].enumerated() { stage.turn = a; shot("\(k)", 700, 700) }
+            // Close, at the size that a player with a large display sees
+            stage.zoom = 2.6; for (k, a) in [V2(4.2, 0.3), V2(2.6, 0.9), V2(3.14, 0.1)].enumerated() { stage.turn = a; shot("\(k + 6)", 1100, 1100) }; stage.zoom = 1
             stage.look = .rest; shot("rest", 3840, 2160); stage.look = .hit; shot("hit", 1920, 1080)
         }
     case let other?: fail("Unknown: hand \(other). Use shots, or nothing to open the window.")

@@ -29,14 +29,14 @@ struct HandPoses: Codable, Equatable {
 
 /// The right arm from MakeHuman, which can bend at every joint. docs/third-party.md tells where it comes from.
 final class HandModel {
-    private struct File: Decodable { struct Bone: Decodable { var name: String, parent: Int, head: [Float], tail: [Float], axis: [Float] }; var bones: [Bone], points: [[Float]], faces: [[Int]], weights: [[[Float]]] }
+    private struct File: Decodable { struct Bone: Decodable { var name: String, parent: Int, head: [Float], tail: [Float], axis: [Float] }; var bones: [Bone], points: [[Float]], faces: [[Int]], weights: [[[Float]]], nails: [[Int]] }
     private struct Bone { var name: String, parent: Int, head: V3, tail: V3, bend: V3 }
     private let bones: [Bone], points: [V3], weights: [[(bone: Int, part: Float)]], steps: [Step], quads: [SIMD4<Int32>]
     /// The thickness of the flesh around each bone, in millimetres
     private static let flesh: [String: Float] = ["metacarpal1": 12.5, "metacarpal2": 12.5, "metacarpal3": 12, "metacarpal4": 11.5, "finger1-1": 13, "finger1-2": 11, "finger1-3": 9.6, "finger2-1": 10, "finger2-2": 8.9, "finger2-3": 7.6, "finger3-1": 10.4, "finger3-2": 9.1, "finger3-3": 7.8, "finger4-1": 9.8, "finger4-2": 8.5, "finger4-3": 7.3, "finger5-1": 8.6, "finger5-2": 7.5, "finger5-3": 6.6]
     private var radius: [Float] = []
     // The surface after one round of smoothing, in the open hand
-    private var still: [V3] = [], near: [[Int32]] = [], detail: [V3] = [], owner: [Int] = [], pressed: [[Float]] = [], paint: [Float] = []
+    private var lean: [Float] = [], still: [V3] = [], near: [[Int32]] = [], detail: [V3] = [], owner: [Int] = [], pressed: [[Float]] = [], nails = Set<Int>()
 
     /// One round of smoothing: each new point is a blend of old points. The blends do not depend on the pose.
     private struct Step {
@@ -74,7 +74,7 @@ final class HandModel {
         for _ in 0..<2 { let (s, r) = Step.make(n, q); all.append(s); q = r; n = s.from.count - 1 }
         steps = all; quads = q
         // The thickness of each finger bone, for the shade between the fingers
-        radius = bones.map { (Self.flesh[$0.name] ?? 0) / 1000 }; prepare()
+        nails = Set(f.nails.joined()); radius = bones.map { (Self.flesh[$0.name] ?? 0) / 1000 }; prepare()
     }
     /// Everything about the open hand that a pose needs
     private func prepare() {
@@ -82,20 +82,15 @@ final class HandModel {
         // Each point of the smoother surface belongs to the bone that moves it most.
         var share = [[Float]](repeating: [Float](repeating: 0, count: bones.count), count: points.count); for i in points.indices { for e in weights[i] { share[i][e.bone] = e.part } }
         let s0 = steps[0]; owner = (0..<n).map { k in var all = [Float](repeating: 0, count: bones.count); for j in Int(s0.from[k])..<Int(s0.from[k + 1]) { for b in all.indices { all[b] += share[Int(s0.index[j])][b] * s0.part[j] } }; return all.indices.max { all[$0] < all[$1] }! }
-        // Fingers a little thicker than in the model
-        still = (0..<n).map { i in let b = bones[owner[i]]; return V3(first[i].x, first[i].y, first[i].z) + before[i] * (b.name.hasPrefix("finger1") && !b.name.hasSuffix("-1") ? 0.0010 : b.name.hasPrefix("finger") ? 0.0006 : 0) }
         var sets = [Set<Int32>](repeating: [], count: n), sides = [SIMD2<Int32>: Int](); for f in q { for k in 0..<4 { let a = f[k], b = f[(k + 1) % 4]; sets[Int(a)].insert(b); sets[Int(b)].insert(a); sides[SIMD2(min(a, b), max(a, b)), default: 0] += 1 } }
         for (e, c) in sides where c == 1 { sets[Int(e.x)] = []; sets[Int(e.y)] = [] }        // the cut end stays as it is
         near = sets.map { $0.sorted() }
+        // Fingers a little thicker than in the model, and less flesh on the palm and at the root of the thumb
+        lean = (0..<n).map { i in let name = bones[owner[i]].name; return !name.hasPrefix("finger") ? (name.hasPrefix("meta") || name == "wrist" ? -0.0022 * smooth(0.2, 0.8, -before[i].z) : 0) : name == "finger1-1" ? -0.0022 : name.hasPrefix("finger1") ? 0.0008 : 0.0006 }
+        for _ in 0..<4 { lean = lean.indices.map { i in near[i].isEmpty ? lean[i] : lean[i] * 0.5 + near[i].reduce(Float(0)) { $0 + lean[Int($1)] } * (0.5 / Float(near[i].count)) } }
+        still = (0..<n).map { i in V3(first[i].x, first[i].y, first[i].z) + before[i] * lean[i] }
         let soft = smoothed(still), f = frames(soft, q); detail = (0..<n).map { f[$0].transpose * (still[$0] - soft[$0]) }
         pressed = still.indices.map { i in bones.indices.map { radius[$0] > 0 ? max(0, radius[$0] - Self.far(still[i], bones[$0].head, bones[$0].tail)) : 0 } }
-        // The nails: on the back of the last bone, near its end
-        let normal = Self.normals(still.map { SIMD4($0, 1) }, q)
-        paint = still.indices.map { i in
-            let b = bones[owner[i]]; guard b.name.hasPrefix("finger"), b.name.hasSuffix("-3") else { return 0 }
-            let along = normalize(b.tail - b.head), back = -normalize(cross(b.bend, along)), side = cross(along, back), p = still[i] - b.head, t = dot(p, along) / simd_length(b.tail - b.head), w = abs(dot(p, side)) / radius[owner[i]]
-            return smooth(0.40, 0.50, t) * smooth(1.12, 1.02, t) * smooth(0.80, 0.66, w) * smooth(0.45, 0.65, dot(normal[i], back))
-        }
     }
     private static func far(_ p: V3, _ a: V3, _ b: V3) -> Float { let d = b - a, t = max(0, min(1, dot(p - a, d) / dot(d, d))); return simd_length(p - a - d * t) }
 
@@ -145,18 +140,22 @@ final class HandModel {
             let l = simd_length(r); r /= l; d /= l; let q = simd_quatf(vector: r), t = (simd_quatf(vector: d) * q.conjugate).imag * 2; cage[i] = q.act(points[i]) + t
         }
         // The thicker fingers, bent with their bones, without the pinches in the joints
-        let q1 = Self.half(quads), rough = steps[0].run(cage.map { SIMD4($0, 1) }), out1 = Self.normals(rough, q1); var P = still.indices.map { i -> V3 in let b = bones[owner[i]], more: Float = b.name.hasPrefix("finger1") && !b.name.hasSuffix("-1") ? 0.0010 : b.name.hasPrefix("finger") ? 0.0006 : 0; return V3(rough[i].x, rough[i].y, rough[i].z) + out1[i] * more }
+        let q1 = Self.half(quads), rough = steps[0].run(cage.map { SIMD4($0, 1) }), out1 = Self.normals(rough, q1); var P = still.indices.map { i -> V3 in V3(rough[i].x, rough[i].y, rough[i].z) + out1[i] * lean[i] }
         let soft = smoothed(P), f = frames(soft, q1); for i in P.indices where !near[i].isEmpty { P[i] = soft[i] + f[i] * detail[i] }
         // Flesh that would pass through other flesh gives way, half on each side.
         let from = bones.firstIndex { $0.name == "metacarpal1" }!, rods = (from..<bones.count).map { (a: M[$0](bones[$0].head), b: M[$0](bones[$0].tail), r: radius[$0], of: $0) }
-        func part(_ b: Int) -> Substring { bones[b].name.hasPrefix("finger") ? bones[b].name.prefix(7) : "palm" }; let parts = bones.indices.map(part)
+        func part(_ b: Int) -> Substring { bones[b].name.hasPrefix("finger") && bones[b].name != "finger1-1" ? bones[b].name.prefix(7) : "palm" }; let parts = bones.indices.map(part)
         var push = [V3](repeating: .zero, count: P.count)
         for i in P.indices where P[i].x > -0.09 { for s in rods where parts[s.of] != parts[owner[i]] {
             let d = s.b - s.a, t = max(0, min(1, dot(P[i] - s.a, d) / dot(d, d))), away = P[i] - s.a - d * t, l = simd_length(away), deep = s.r - l - pressed[i][s.of]
-            if deep > 0 && l > 1e-5 { push[i] += away / l * min(deep * 0.5, 0.005) }
+            if deep > 0 && l > 1e-5 { push[i] += away / l * min(deep * (parts[owner[i]] == "palm" ? 0.25 : 0.5), 0.003) }
         } }
-        for _ in 0..<3 { push = push.indices.map { i in near[i].isEmpty ? push[i] : push[i] * 0.5 + near[i].reduce(V3()) { $0 + push[Int($1)] } * (0.5 / Float(near[i].count)) } }
+        for _ in 0..<7 { push = push.indices.map { i in near[i].isEmpty ? push[i] : push[i] * 0.5 + near[i].reduce(V3()) { $0 + push[Int($1)] } * (0.5 / Float(near[i].count)) } }
         for i in P.indices { P[i] += push[i] }
+        // Where a deep crease squeezes the surface together, it folds over itself. Evening it out closes the crease instead.
+        var tight = P.indices.map { i -> Float in if near[i].isEmpty { return 0 }; var a: Float = 0, b: Float = 0; for k in near[i] { a += simd_length(P[Int(k)] - P[i]); b += simd_length(still[Int(k)] - still[i]) }; return smooth(0.80, 0.45, a / b) }
+        for _ in 0..<2 { tight = tight.indices.map { i in near[i].reduce(tight[i]) { max($0, tight[Int($1)] * 0.7) } } }
+        for _ in 0..<10 { P = P.indices.map { i in tight[i] == 0 ? P[i] : P[i] + (near[i].reduce(V3()) { $0 + P[Int($1)] } / Float(near[i].count) - P[i]) * (0.5 * tight[i]) } }
         var p = P.map { SIMD4($0, 1) }
         // How much light reaches each point, past the bones of the hand
         let n1 = Self.normals(p, q1), dirs = Self.sphere
@@ -169,9 +168,11 @@ final class HandModel {
                 b[i].w = all > 0 ? light / all : 1
             }
         } }
-        p = steps[1].run(p); let nails = steps[1].run(paint.map { SIMD4($0, 0, 0, 0) }), n = Self.normals(p, quads); var out = PersonShape.Shape(); out.v.reserveCapacity(p.count); out.i.reserveCapacity(quads.count * 6)
-        for i in p.indices { out.v.append(PersonShape.Vert(p: V3(p[i].x, p[i].y, p[i].z) + Hands.rest, n: n[i], aux: 11 + 0.9 * max(0, min(1, nails[i].x)), open: max(0.12, min(1, p[i].w)))) }
-        for q in quads { for k in [0, 1, 2, 0, 2, 3] { out.i.append(UInt32(q[k])) } }
+        p = steps[1].run(p); let n = Self.normals(p, quads); var out = PersonShape.Shape(); out.v.reserveCapacity(p.count); out.i.reserveCapacity(quads.count * 6)
+        for i in p.indices { out.v.append(PersonShape.Vert(p: V3(p[i].x, p[i].y, p[i].z) + Hands.rest, n: n[i], aux: 11, open: max(0.30, min(1, p[i].w)))) }
+        // A nail has its own points, so that its edge is sharp. Sixteen small faces come from each face of the model.
+        var twin = [Int32: UInt32]()
+        for (f, q) in quads.enumerated() { let nail = nails.contains(f / 16); for k in [0, 1, 2, 0, 2, 3] { var i = UInt32(q[k]); if nail { if let t = twin[q[k]] { i = t } else { var v = out.v[Int(i)]; v.aux = 11.9; i = UInt32(out.v.count); out.v.append(v); twin[q[k]] = i } }; out.i.append(i) } }
         return out
     }
     /// The faces of the round before: four faces in a row share one old face, and each starts at an old corner.
