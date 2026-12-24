@@ -45,7 +45,9 @@ birds take off. The tree falls and breaks into logs. The first punch makes you s
 sore hand, with no other harm. Wood and a sharp piece of the plane make the first axe, which
 is much faster: ten punches do as much as one blow with the axe.
 
-Regrowth: stumps grow back from sprout to full tree. They never grow through a building.
+Regrowth: stumps do not grow back on their own. Cut trees drop seeds, and the forest returns
+where the player plants them. The first tree drops a very large number of seeds, as a clue.
+The player can remove a stump by chopping it.
 
 Building: a main activity. Simple pieces come first, such as foundations, walls, roofs and
 doors.
@@ -179,7 +181,8 @@ TERRAIN
 
 Players can reshape the ground: dig, raise, flatten, smooth and make paths. It is a building
 tool, so it should feel precise and pleasant, with a clear preview. Changes are permanent
-until the player changes them back. Plants grow back on bare earth unless it is a path.
+until the player changes them back. Plants do not grow back on land that the player cleared,
+until the player plants something there.
 
 Performance has to be designed in from the start. The trap is saving every spade stroke as
 its own object and replaying them all when an area loads. Areas with a lot of digging then
@@ -238,6 +241,8 @@ Why it is there belongs to the sealed mystery.
 
 
 MYSTERY
+
+Mike's newer ideas for the story are in story.md. Most are not decided.
 
 You are alone in solo play (assumed). Other people were here before you, in different eras,
 and are known only by their camps, machines and unfinished repairs. A radio voice may come

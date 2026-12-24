@@ -85,16 +85,26 @@ characters, stories, art, music or maps.
 
 - Raft and Valheim: Mike loves both. They represent the building, gathering,
   crafting and exploring at the center of this game. Changing the terrain is one
-  of Mike's favorite parts of Valheim. Raids are the part to leave out.
+  of Mike's favorite parts of Valheim. Raids are the part to leave out. The space
+  station is a bit of a reference to Odin in Valheim.
 - Lost, the TV series: a crash on the shore of a beautiful island, and a
   mysterious backstory.
+- Dies the Fire, a novel by S. M. Stirling: combustion engines and electricity stop
+  working overnight. Mike's idea for the story reminds him of it: something mysterious
+  happens to the world while the player is flying, and the player crashes and works
+  out what happened.
+- Rendezvous with Rama, a novel by Arthur C. Clarke: its sense of wonder.
 - The Vanishing of Ethan Carter: its realistic look and atmosphere, in place of
   the low-resolution style that is common in small games. Its brownish tint is
-  the part to leave out. Mike wants vivid color and bright HDR light.
+  the part to leave out. Mike wants vivid color and bright HDR light. Mike could
+  also want a big reveal at the end, as this game has, but a less sad one.
+- Planet of the Apes, possibly: the kind of reveal at its end.
 - Steve Troughton-Smith's experiments: very small games in Swift, made with an AI
   agent and without a game engine. The demos are at
   https://mastodon.social/@stroughtonsmith and the main threads are listed at the
   end of design.md.
+
+Mike is a sucker for a science fiction backstory to a fantasy world.
 
 The player also starts by punching trees, a tradition of survival games that
 Mike wants to keep.

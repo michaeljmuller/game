@@ -56,7 +56,9 @@ Smaller things:
 - Birds must take off when a tree falls.
 - The player walks through logs on the ground.
 - The stumps of the larger trees have visible corners.
-- A tree that grows back must not grow through a building, once there are buildings.
+- Stumps still grow back into trees. Mike decided in December 2026 that they must not. Cut
+  trees must drop seeds that the player plants. The rules are in story.md.
+- The player must be able to remove a stump by chopping it.
 
 ## Known problems
 
