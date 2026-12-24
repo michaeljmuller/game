@@ -43,10 +43,11 @@ public struct World {
             guard tool != .shovel, let t = trees[spot], saved.felled[spot] == nil, span(from, t.at) - t.radius < Self.armLength else { return [] }
             var w = saved.worn[spot] ?? Worn(damage: 0, tick: saved.tick), events: [Event] = []
             if Float(saved.tick - w.tick) / Float(Self.ticksPerSecond) > Self.forgetSeconds { w.damage = 0 }
-            w.damage += tool == .axe ? 3 : 1; w.tick = saved.tick
+            // Ten punches do as much as one blow with the axe.
+            w.damage += tool == .axe ? 3 : 0.3; w.tick = saved.tick
             events.append(.hit(spot, tool, left: max(0, 1 - w.damage / t.strength)))
             if tool == .hands && !saved.punched { saved.punched = true; events.append(.sore) }
-            if w.damage >= t.strength {
+            if w.damage >= t.strength - 0.01 {
                 // It falls away from whoever cuts it.
                 let d = span(t.at, from), away = d > 0.01 ? (t.at - from) / d : Point(1, 0)
                 saved.worn[spot] = nil; saved.felled[spot] = Felled(tick: saved.tick, toward: away); events.append(.felled(spot, toward: away))

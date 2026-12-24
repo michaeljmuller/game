@@ -12,7 +12,7 @@ final class WorldTests: XCTestCase {
     }
     func testAxeIsMuchFaster() {
         var a = world(), b = world(); let punches = fell(&a, .hands), blows = fell(&b, .axe)
-        XCTAssertEqual(punches, 9); XCTAssertEqual(blows, 3)
+        XCTAssertEqual(punches, 30); XCTAssertEqual(blows, 3)
     }
     func testOnlyTheFirstPunchHurts() {
         var w = world(); XCTAssertTrue(w.perform(.strike(oak.spot, .hands, from: near)).contains(.sore)); XCTAssertFalse(w.perform(.strike(oak.spot, .hands, from: near)).contains(.sore))

@@ -43,7 +43,7 @@ and its cabin can be your first shelter.
 First tools: you start by punching trees. Trunks shudder, bark flies, leaves drift down and
 birds take off. The tree falls and breaks into logs. The first punch makes you shake out a
 sore hand, with no other harm. Wood and a sharp piece of the plane make the first axe, which
-is much faster.
+is much faster: ten punches do as much as one blow with the axe.
 
 Regrowth: stumps grow back from sprout to full tree. They never grow through a building.
 
