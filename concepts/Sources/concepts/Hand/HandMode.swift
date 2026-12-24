@@ -12,7 +12,7 @@ final class HandStage {
         do { model = try HandModel() } catch { fail("Cannot read the arm: \(error.localizedDescription).") }
         open = Camera(eye: V3(0, max(r.ground(V2(0, 0)), -1.1) + 1.7, 0), yaw: 0.05, pitch: 0.02); update()
     }
-    func update() { let t = Date(); for a in [false, true] { r.setHand(model.shape(a ? poses.grip : poses.fist), axe: a) }; millis = Date().timeIntervalSince(t) * 1000 }
+    func update() { let t = Date(); for a in [false, true] { r.setHand(model.shape(a ? poses.grip : poses.fist), axe: a) }; Hands.elbows = [model.elbow(poses.fist), model.elbow(poses.grip)]; millis = Date().timeIntervalSince(t) * 1000 }
     /// Places the hand, and returns the view to draw.
     func place() -> Camera {
         var v = open

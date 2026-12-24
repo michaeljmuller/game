@@ -108,6 +108,7 @@ Run each command from the `concepts` folder, after
 - `walk check` tests walking, collisions, animals, people and plant detail, and makes sure that
   no stone, log or rock floats.
 - `walk wood` saves pictures of the hand, the axe, a falling tree and its logs.
+  Add `punch` for a whole punch in twelve steps.
 - `walk day` saves pictures of four places at eight hours of the day. Names after the command
   limit it, such as `walk day sea forest`.
 - `walk moons` saves close pictures of the moon at different ages, the Milky Way and the
@@ -167,6 +168,9 @@ decides how rough each place is. The Unevenness slider multiplies that.
 - `figure film` saves `out/figures.gif`, which shows the man next to a recorded person.
 - `figure fit` calculates the average walk of the people in `assets/motion/cmu/average`
   and writes it to `Figure/WalkCurves.swift`.
+- `figure punches` does the same for a punch. It reads the boxing recordings in
+  `assets/motion/cmu/punches` and writes `Figure/PunchCurve.swift`. The player's arm follows
+  that curve, in `punch` in `Walk/Hands.swift`.
 
 The heels of recorded people are an estimate, because the recordings contain only the ankle,
 the ball of the foot and the toes.

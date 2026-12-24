@@ -279,7 +279,7 @@ final class WalkRenderer {
     func refreshShadows() { for c in 1..<4 { cascadeEye[c] = V3(9e9, 0, 0) } }
 
     /// The tool in your hand: where the hand and the tool are now, and where they were in the frame before.
-    struct Held { var hand: M4, oldHand: M4, tool: M4, oldTool: M4, axe: Bool }
+    struct Held { var hand: M4, oldHand: M4, tool: M4, oldTool: M4, axe: Bool, arm: M4? = nil, oldArm: M4? = nil }
     var held: Held?
     struct Bit { var at = SIMD4<Float>(), old = SIMD4<Float>(), turn = SIMD4<Float>(0, 1, 0, 0), color = SIMD4<Float>() }
     var bits: [Bit] = []
@@ -298,7 +298,7 @@ final class WalkRenderer {
         if let h = held {
             // Nearest part of the depth range, so that leaves and trunks never cut through the hand
             e.setViewport(MTLViewport(originX: 0, originY: 0, width: Double(w), height: Double(self.h), znear: 0.7, zfar: 1)); defer { e.setViewport(MTLViewport(originX: 0, originY: 0, width: Double(w), height: Double(self.h), znear: 0, zfar: 1)) }
-            let p = (personBufs[frameNo % 3].contents() + 15 * Self.personStride).assumingMemoryBound(to: M4.self), n = Bone.allCases.count; for b in 0..<n { p[b] = h.hand; p[b + n] = prevPlain == nil ? h.hand : h.oldHand }; p[n * 2] = M4(0)
+            let p = (personBufs[frameNo % 3].contents() + 15 * Self.personStride).assumingMemoryBound(to: M4.self), n = Bone.allCases.count; for b in 0..<n { p[b] = h.hand; p[b + n] = prevPlain == nil ? h.hand : h.oldHand }; if let a = h.arm { p[1] = a; p[1 + n] = prevPlain == nil ? a : h.oldArm ?? a }; p[n * 2] = M4(0)
             e.setRenderPipelineState(render["person"]!); e.setVertexBuffer(personBufs[frameNo % 3], offset: 15 * Self.personStride, index: 2)
             if let k = hand[h.axe ? 1 : 0] { e.setVertexBuffer(k.v, offset: 0, index: 1); e.drawIndexedPrimitives(type: .triangle, indexCount: k.count, indexType: .uint32, indexBuffer: k.i, indexBufferOffset: 0) }
             if h.axe { var t = [h.tool, prevPlain == nil ? h.tool : h.oldTool]; e.setRenderPipelineState(render["held"]!); e.setVertexBuffer(axeV, offset: 0, index: 1); e.setVertexBytes(&t, length: 128, index: 2); e.drawIndexedPrimitives(type: .triangle, indexCount: axeCount, indexType: .uint32, indexBuffer: axeI, indexBufferOffset: 0) }
@@ -499,7 +499,7 @@ final class WalkRenderer {
     private var handShapes = [PersonShape.Shape]()
     private func startPeople() {
         DispatchQueue.global(qos: .userInitiated).async(group: personWork) { [self] in
-            do { let m = try HandModel(), p = HandPoses.load(); handShapes = [m.shape(p.fist), m.shape(p.grip)] } catch { fail("Cannot read the arm: \(error.localizedDescription)") }
+            do { let m = try HandModel(), p = HandPoses.load(); handShapes = [m.shape(p.fist), m.shape(p.grip)]; Hands.elbows = [m.elbow(p.fist), m.elbow(p.grip)] } catch { fail("Cannot read the arm: \(error.localizedDescription)") }
         }
         for k in 0..<3 { DispatchQueue.global(qos: .userInitiated).async(group: personWork) { [self] in let s = PersonShape.make(rough: [1, 2.2, 4][k]); objc_sync_enter(self); personShapes[k] = s; objc_sync_exit(self) } } }
     private func loadPeople() {

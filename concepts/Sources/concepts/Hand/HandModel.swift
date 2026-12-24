@@ -40,7 +40,7 @@ final class HandModel {
     private static let flesh: [String: Float] = ["metacarpal1": 12.5, "metacarpal2": 12.5, "metacarpal3": 12, "metacarpal4": 11.5, "finger1-1": 13, "finger1-2": 11, "finger1-3": 9.6, "finger2-1": 10, "finger2-2": 8.9, "finger2-3": 7.6, "finger3-1": 10.4, "finger3-2": 9.1, "finger3-3": 7.8, "finger4-1": 9.8, "finger4-2": 8.5, "finger4-3": 7.3, "finger5-1": 8.6, "finger5-2": 7.5, "finger5-3": 6.6]
     private var radius: [Float] = []
     // The surface after one round of smoothing, in the open hand
-    private var lean: [Float] = [], still: [V3] = [], near: [[Int32]] = [], detail: [V3] = [], owner: [Int] = [], pressed: [[Float]] = [], nails = Set<Int>()
+    private var lean: [Float] = [], still: [V3] = [], near: [[Int32]] = [], detail: [V3] = [], owner: [Int] = [], pressed: [[Float]] = [], nails = Set<Int>(), upper: [Float] = []
 
     /// One round of smoothing: each new point is a blend of old points. The blends do not depend on the pose.
     private struct Step {
@@ -79,6 +79,8 @@ final class HandModel {
         steps = all; quads = q
         // The thickness of each finger bone, for the shade between the fingers
         nails = Set(f.nails.joined()); radius = bones.map { (Self.flesh[$0.name] ?? 0) / 1000 }; prepare()
+        // How much each point follows the upper arm, for the elbow
+        var part = weights.map { w in SIMD4<Float>(w.reduce(Float(0)) { bones[$1.bone].name.hasPrefix("upperarm") ? $0 + $1.part : $0 }, 0, 0, 0) }; for s in steps { part = s.run(part) }; upper = part.map { max(0, min(1, $0.x)) }
     }
     /// Everything about the open hand that a pose needs
     private func prepare() {
@@ -132,6 +134,11 @@ final class HandModel {
         return all.map { place.then(back.then($0)) }
     }
 
+    /// Where the elbow is in a pose, and the direction from there to the shoulder, measured from the hand
+    func elbow(_ pose: HandPose) -> (at: V3, up: V3, long: Float) {
+        let m = moves(pose), f = bones.firstIndex { $0.name == "lowerarm01" }!, u = bones[f].parent, at = m[f](bones[f].head)
+        let up = normalize(m[u](bones[u].head) - m[u](bones[u].tail)); return (at, up, points.map { dot(m[u]($0) - at, up) }.max()!)
+    }
     /// The skin in a pose. The hand is at `Hands.rest`, like the other shapes for the hand.
     func shape(_ pose: HandPose) -> PersonShape.Shape {
         let M = moves(pose); typealias Q = SIMD4<Float>
@@ -173,7 +180,7 @@ final class HandModel {
             }
         } }
         p = steps[1].run(p); let n = Self.normals(p, quads); var out = PersonShape.Shape(); out.v.reserveCapacity(p.count); out.i.reserveCapacity(quads.count * 6)
-        for i in p.indices { out.v.append(PersonShape.Vert(p: V3(p[i].x, p[i].y, p[i].z) + Hands.rest, n: n[i], aux: 11, open: max(0.30, min(1, p[i].w)))) }
+        for i in p.indices { out.v.append(PersonShape.Vert(p: V3(p[i].x, p[i].y, p[i].z) + Hands.rest, n: n[i], aux: 11, bones: (0, 1), weight: 1 - upper[i], open: max(0.30, min(1, p[i].w)))) }
         // A nail has its own points, so that its edge is sharp. Sixteen small faces come from each face of the model.
         var twin = [Int32: UInt32]()
         for (f, q) in quads.enumerated() { let nail = nails.contains(f / 16); for k in [0, 1, 2, 0, 2, 3] { var i = UInt32(q[k]); if nail { if let t = twin[q[k]] { i = t } else { var v = out.v[Int(i)]; v.aux = 11.9; i = UInt32(out.v.count); out.v.append(v); twin[q[k]] = i } }; out.i.append(i) } }

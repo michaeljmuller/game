@@ -7,14 +7,16 @@ import simd
 /// concepts figure compare    prints how the man's walk differs from recorded walks. Add curves for every detail
 /// concepts figure film       saves a GIF of the man next to a recorded person
 /// concepts figure fit        writes WalkCurves.swift from the recordings in the folder average
+/// concepts figure punches    writes PunchCurve.swift from the recordings in the folder punches
 func figureMode() {
     let assets = URL(fileURLWithPath: "../assets/motion/cmu"), average = Recording.all(in: assets.appendingPathComponent("average")), mode = args.dropFirst().first
     if average.isEmpty { print("  No recordings found in \(assets.path). Run this from the folder concepts.") }
     switch mode {
     case "compare": let folder = args.dropFirst(2).first { $0 != "curves" }; compareWalks(folder.map { Recording.all(in: URL(fileURLWithPath: $0)) } ?? average)
     case "fit": fitCurves(average)
+    case "punches": fitPunches(Recording.all(in: assets.appendingPathComponent("punches")))
     case "film": filmFigures(FigureStage(average))
-    case let other?: fail("Unknown: figure \(other). Use compare, film or fit, or nothing to open the window.")
+    case let other?: fail("Unknown: figure \(other). Use compare, film, fit or punches, or nothing to open the window.")
     case nil: let stage = FigureStage(average + Recording.all(in: assets.appendingPathComponent("other"))); MainActor.assumeIsolated { runFigureWindow(stage) }
     }
 }
