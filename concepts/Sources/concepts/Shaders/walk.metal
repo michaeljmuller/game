@@ -850,20 +850,23 @@ static float near(float3 p, float3 c, float3 r) { return smoothstep(1.0, 0.35, l
 fragment Pixel personFragment(PersonOut in [[stage_in]], constant Frame &F [[buffer(0)]], constant Uniforms &U [[buffer(1)]],
                               texture2d<float> sky [[texture(4)]], depth2d_array<float> S [[texture(5)]], texture2d<float> canopy [[texture(6)]]) {
     float3 p = in.wp, v = normalize(p - F.eye.xyz), n = normalize(in.n), l = in.lp; if (dot(n, v) > 0) n = -n;
-    int k = int(in.aux); float dist = length(p - F.eye.xyz), fine = smoothstep(6.0, 1.5, dist), side = l.z < 0 ? -1.0 : 1.0;
+    // The hand of the player is close, so its skin is calmer. From 11 to 11.9 it turns into a nail.
+    int k = int(in.aux + 0.001); bool own = k == 11; float nail = own ? smoothstep(0.35, 0.60, (in.aux - 11) / 0.9) : 0; if (own) k = 0;
+    float dist = length(p - F.eye.xyz), fine = smoothstep(6.0, 1.5, dist), side = l.z < 0 ? -1.0 : 1.0;
     float3 h = l - float3(0.016, 1.686, 0), m = float3(h.xy, abs(h.z)); float hollow = in.open, blood = 0;
     float yarn = smoothstep(0.0006, 0.0002, length(fwidth(l)));            // threads fade before they get smaller than a pixel
     Surf s; s.n = n; s.emit = 0; s.translucent = 0; s.mat = 0; s.snowy = false; s.gloss = 0.3; s.rough = 0.5; s.albedo = 0.5;
     switch (k) {
     case 0: {
         // Skin is never one color: blood under it, sun on it, freckles and pores.
-        float px = length(fwidth(l)), pore = smoothstep(0.0007, 0.0002, px), patchy = fbm(l * 26 + 3, 3), red = fbm(l * 60 + 11, 3), spots = 0;
+        float px = length(fwidth(l)), pore = smoothstep(0.0007, 0.0002, px), patchy = fbm(l * 26 + 3, 3), red = fbm(l * 60 + 11, 3), spots = 0; if (own) { red = 0.7 * fbm(l * 24 + 11, 2); patchy = 0.6 * fbm(l * 15 + 3, 2); }
         float3 cell = floor(l * 170); for (int j = 0; j < 8; j++) { float3 q = cell + float3(j & 1, j >> 1 & 1, j >> 2 & 1); float3 at = 0.5 + 0.5 * float3(vnoise(q * 7.31 + 0.5), vnoise(q * 5.77 + 9.5), vnoise(q * 6.13 + 4.5)); spots = max(spots, smoothstep(0.17, 0.05, length(l * 170 - q - at + 0.5)) * smoothstep(0.15, 0.6, vnoise(q * 3.7 + 1.3))); }
        
         float3 c = float3(0.76, 0.515, 0.400) * (1 + 0.16 * patchy); c *= mix(float3(1), float3(1.10, 0.90, 0.86), saturate(0.5 + 1.3 * red));
-        c = mix(c, float3(0.36, 0.17, 0.095), 0.30 * spots * smoothstep(0.0016, 0.0005, px));
-        c *= 1 - 0.13 * pore * smoothstep(0.10, 0.55, vnoise(l * 1100));
+        c = mix(c, float3(0.36, 0.17, 0.095), (own ? 0.10 : 0.30) * spots * smoothstep(0.0016, 0.0005, px));
+        c *= 1 - (own ? 0.03 : 0.13) * pore * smoothstep(0.10, 0.55, vnoise(l * (own ? 2300 : 1100)));
         blood = 1; s.gloss = 0.42 * (0.75 + 0.6 * patchy); s.rough = 0.52 + 0.12 * red;
+        if (own) { c = mix(c, float3(0.83, 0.60, 0.51), 0.85 * nail); blood = 1 - 0.7 * nail; s.gloss = mix(s.gloss, 1.1, nail); s.rough = mix(s.rough, 0.24, nail); }
         if (l.y > 1.50) {
             // The face is open to the bright sand, so the shade beside the nose stays light. Under the chin it stays dark.
             hollow = mix(hollow, 1.0, 0.62 * smoothstep(-0.105, -0.080, h.y) * smoothstep(0.035, 0.060, h.x));

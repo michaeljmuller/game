@@ -187,10 +187,12 @@ to zoom. "At rest" and "Hit" show it through the eyes of the player. Save writes
 to `concepts/hand.json`.
 
 `hand shots` saves pictures of both poses from all sides. Add `fist` or `grip` for only one.
+Add `start` for the built-in poses instead of the saved ones.
 
 The game does not use this hand yet. It still draws the one in `Walk/Hands.swift`.
 
-- `Hand/HandModel.swift` bends the arm in `assets/models/makehuman` and smooths it.
+- `Hand/HandModel.swift` bends the arm in `assets/models/makehuman`. It evens out
+  pinched skin, and presses fingers flat where they touch each other or the palm.
 - `Hand/HandMode.swift` places the hand and saves the pictures.
 - `Hand/HandWindow.swift` makes the window and the sliders.
 
