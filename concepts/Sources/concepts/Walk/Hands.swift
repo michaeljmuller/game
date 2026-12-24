@@ -9,13 +9,13 @@ struct Hands {
     private var shown: Tool = .hands, change: Float = 1        // 0 while the hand is below the view, to swap the tool
     private var clock: Float = 9, landed = true, sore: Float = 9
     private var last: (hand: M4, tool: M4, arm: M4)?
-    static let beat: [Tool: (hit: Float, all: Float)] = [.hands: (0.30, 0.74), .axe: (0.40, 0.86), .shovel: (0.4, 1)]
+    static let beat: [Tool: (hit: Float, all: Float)] = [.hands: (0.22, 0.62), .axe: (0.40, 0.86), .shovel: (0.4, 1)]
     /// How a swing ends: it bites into wood, bounces off something hard, or meets nothing at all.
     enum End { case bite, bounce, miss }
     var end = End.bite
     /// True in the one frame where the hand starts to move forward.
     private(set) var swings = false
-    var length: Float { Self.beat[shown]!.all + (end == .miss ? 0.26 : end == .bounce ? 0.06 : 0) }
+    var length: Float { Self.beat[shown]!.all + (end == .miss && shown == .axe ? 0.26 : end == .bounce ? 0.06 : 0) }
     var busy: Bool { clock < length || sore < 1.3 || shown != tool || change < 1 }
     mutating func start() { if !busy { clock = 0; landed = false; end = .bite } }
     mutating func hurt() { sore = 0 }
@@ -45,16 +45,15 @@ struct Hands {
         let m = PunchCurve.moments, x = max(0, min(Float(m.count - 1) - 0.001, t * 60 + Float(PunchCurve.hit))), n = Int(x), f = x - Float(n)
         func row(_ i: Int, _ k: Int) -> V3 { let r = m[max(0, min(m.count - 1, i))]; return V3(r[k * 3], r[k * 3 + 1], r[k * 3 + 2]) / 1000 }
         func at(_ k: Int) -> V3 { let a = row(n - 1, k), b = row(n, k), c = row(n + 1, k), d = row(n + 2, k); let u = (c - a) * f, v = (a * 2 - b * 5 + c * 4 - d) * (f * f), w = (b * 3 - a - c * 3 + d) * (f * f * f); return b + (u + v + w) * 0.5 }
-        // From the neck to the eyes. In a real punch the elbow is never in view while it is bent. Here the arm winds up
-        // higher and farther ahead, with the elbow out to the side, so that the player sees it open. The fist lands where
-        // the player looks.
-        let go = smooth(-0.13, 0, t) * smooth(0.40, 0.10, t), aim = V3(-0.15, -0.165, 0.04) * go
-        let elbow = at(1) + aim + V3(0.05, 0.11, 0.34) * (1 - go) + V3(0.03, 0.01, 0.01) * go, wrist = at(2) + aim + V3(-0.136, 0.013, 0.31) * (1 - go), e = elbows[0].at, d = normalize(wrist - elbow)
+        // The movement is exactly the recorded one. Only the place of the whole arm is changed, by the same amount at every
+        // moment: from the neck to the eyes, and turned a little to the left, so that the fist lands near the middle.
+        let c = cosf(0.19), n1 = sinf(0.19); func seen(_ p: V3) -> V3 { V3(p.x * c - p.z * n1, p.y - 0.15, p.z * c + p.x * n1) }
+        let e = elbows[0].at, elbow = seen(at(1)), wrist = seen(at(2)), d = normalize(wrist - elbow), go = smooth(-0.13, 0, t) * smooth(0.40, 0.10, t)
         // The fist turns over on its way: the thumb is up first, and on the left at the hit.
         let thumb = V3(-0.45, 0.80, -0.30) * (1 - go) + V3(-0.95, 0.25, -0.20) * go
         func axes(_ a: V3, _ b: V3) -> simd_float3x3 { let y = normalize(b - a * dot(a, b)); return simd_float3x3(a, y, cross(a, y)) }
         let q = simd_quatf(axes(V3(d.x, d.y, -d.z), V3(thumb.x, thumb.y, -thumb.z)) * axes(normalize(-e), V3(0, 1, 0)).transpose)
-        return (elbow + d * simd_length(e), q, V3(0.14, -0.36, 0.06) + V3(0, 0.04, 0.10) * go)
+        return (elbow + d * simd_length(e), q, seen(at(0)))
     }
 
     /// Where the hand and the tool are in the world, for a view.
@@ -65,11 +64,10 @@ struct Hands {
         func blend(_ a: Pose, _ b: Pose, _ t: Float) { at = a.at + (b.at - a.at) * t; q = simd_slerp(Self.turn(a), Self.turn(b), t) }
         if shown == .hands {
             if clock < length {
-                // After the hit: a miss comes back slowly, and something hard throws the fist back.
-                let after = max(0, clock - b.hit), t = clock < b.hit ? (clock - b.hit) * 0.75 : end == .miss ? after * (b.all - b.hit) / (length - b.hit) : end == .bounce ? min(after * 1.7, after + 0.06) : max(0, after - 0.03)
-                let p = Self.punch(t), much = smooth(-b.hit * 0.75, -b.hit * 0.75 + 0.09, t) * smooth(b.all - b.hit - 0.03, 0.12, t)
+                // Something hard throws the fist back faster.
+                let after = max(0, clock - b.hit), t = clock < b.hit ? clock - b.hit : end == .bounce ? min(after * 1.7, after + 0.06) : after
+                let p = Self.punch(t), much = smooth(-b.hit, -b.hit + 0.09, t) * smooth(b.all - b.hit - 0.03, 0.12, t)
                 at += (p.at - at) * much; q = simd_slerp(q, p.turn, much); s += (p.shoulder - s) * much
-                if end == .miss { let far = smooth(0, 0.13, after) * smooth(length - b.hit, 0.15, after); at += V3(-0.10, -0.05, 0.05) * far; s += V3(-0.05, -0.02, 0.05) * far; q = simd_quatf(angle: 0.22 * far, axis: V3(0, 1, 0)) * q }
                 if end == .bounce { let shock = expf(-after * 13) * sinf(after * 95); q = q * simd_quatf(angle: 0.08 * shock, axis: V3(0, 0, 1)); at.x += 0.006 * shock }
             }
         }

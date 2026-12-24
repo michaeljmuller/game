@@ -170,8 +170,8 @@ decides how rough each place is. The Unevenness slider multiplies that.
   and writes it to `Figure/WalkCurves.swift`.
 - `figure punches` does the same for a punch. It reads the boxing recordings in
   `assets/motion/cmu/punches` and writes `Figure/PunchCurve.swift`. The player's arm follows
-  that curve, in `punch` in `Walk/Hands.swift`. There the elbow is moved up and out, because
-  a real elbow is out of view while it is bent.
+  that curve, in `punch` in `Walk/Hands.swift`. The movement is not changed. Only the place of
+  the whole arm is, so that the fist lands near the middle of the view.
 
 The heels of recorded people are an estimate, because the recordings contain only the ankle,
 the ball of the foot and the toes.
