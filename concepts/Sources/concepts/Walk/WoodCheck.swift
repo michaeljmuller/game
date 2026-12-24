@@ -103,7 +103,7 @@ func woodPortraits(_ r: WalkRenderer, _ world: BeachWorld) {
     let open = Camera(eye: V3(0, r.ground(V2(0, 6)) + 1.7, 6), yaw: 3.1, pitch: 0)
     for tool in [Tool.hands, .axe] { hands = Hands(); hands.tool = tool; for _ in 0..<60 { _ = hands.update(dt) }; shot("close-\(tool)", open, hand: true, 2400, 1600); hands.start(); while !hands.update(dt) {}; shot("closehit-\(tool)", open, hand: true, 2400, 1600) }
     // A whole punch in twelve steps, on a wide display
-    if only.contains("punch") { hands = Hands(); for _ in 0..<60 { _ = hands.update(dt) }; hands.start(); for k in 0..<12 { let t = r.target(2560, 1080); r.resize(2560, 1080, scale: 1); r.cut(); for _ in 0..<14 { r.held = hands.place(open, 0); r.draw(open, time: T, into: t) }; r.held = nil; r.save(t, out.appendingPathComponent("wood-punch\(k).png")); for _ in 0..<13 { _ = hands.update(1 / 240) } } }
+    if only.contains("punch") { hands = Hands(); for _ in 0..<60 { _ = hands.update(dt) }; hands.start(); for k in 0..<12 { let t = r.target(2560, 1080); r.resize(2560, 1080, scale: 1); r.cut(); for _ in 0..<14 { r.held = hands.place(open, 0); r.draw(open, time: T, into: t) }; r.held = nil; r.save(t, out.appendingPathComponent("wood-punch\(k).png")); for _ in 0..<9 { _ = hands.update(1 / 240) } } }
     // The hand by itself, from six sides
     for axe in [false, true] { for (k, (a, b)) in [(0.0, 0.0), (4.2, 0.5), (3.14, 0.0), (-1.57, 0.0), (0.6, 0.9), (2.6, 0.7)].enumerated() as EnumeratedSequence<[(Double, Double)]> {
         let name = "turn\(axe ? "axe" : "fist")\(k)"; if !only.contains(name) { continue }; var v = open; v.fov = 34; v.pitch = -0.35

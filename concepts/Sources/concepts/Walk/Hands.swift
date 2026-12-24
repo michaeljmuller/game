@@ -9,7 +9,7 @@ struct Hands {
     private var shown: Tool = .hands, change: Float = 1        // 0 while the hand is below the view, to swap the tool
     private var clock: Float = 9, landed = true, sore: Float = 9
     private var last: (hand: M4, tool: M4, arm: M4)?
-    static let beat: [Tool: (hit: Float, all: Float)] = [.hands: (0.22, 0.62), .axe: (0.40, 0.86), .shovel: (0.4, 1)]
+    static let beat: [Tool: (hit: Float, all: Float)] = [.hands: (0.30, 0.74), .axe: (0.40, 0.86), .shovel: (0.4, 1)]
     /// How a swing ends: it bites into wood, bounces off something hard, or meets nothing at all.
     enum End { case bite, bounce, miss }
     var end = End.bite
@@ -45,14 +45,16 @@ struct Hands {
         let m = PunchCurve.moments, x = max(0, min(Float(m.count - 1) - 0.001, t * 60 + Float(PunchCurve.hit))), n = Int(x), f = x - Float(n)
         func row(_ i: Int, _ k: Int) -> V3 { let r = m[max(0, min(m.count - 1, i))]; return V3(r[k * 3], r[k * 3 + 1], r[k * 3 + 2]) / 1000 }
         func at(_ k: Int) -> V3 { let a = row(n - 1, k), b = row(n, k), c = row(n + 1, k), d = row(n + 2, k); let u = (c - a) * f, v = (a * 2 - b * 5 + c * 4 - d) * (f * f), w = (b * 3 - a - c * 3 + d) * (f * f * f); return b + (u + v + w) * 0.5 }
-        // From the neck to the eyes. A real fist starts below the view, so it starts higher here, and it lands where the player looks.
-        let go = smooth(-0.13, 0, t) * smooth(0.40, 0.10, t), move = V3(-0.02, -0.07, 0.10) * (1 - go) + V3(-0.15, -0.165, 0.04) * go
-        let elbow = at(1) + move, wrist = at(2) + move, e = elbows[0].at, d = normalize(wrist - elbow)
+        // From the neck to the eyes. In a real punch the elbow is never in view while it is bent. Here the arm winds up
+        // higher and farther ahead, with the elbow out to the side, so that the player sees it open. The fist lands where
+        // the player looks.
+        let go = smooth(-0.13, 0, t) * smooth(0.40, 0.10, t), aim = V3(-0.15, -0.165, 0.04) * go
+        let elbow = at(1) + aim + V3(0.05, 0.11, 0.34) * (1 - go) + V3(0.03, 0.01, 0.01) * go, wrist = at(2) + aim + V3(-0.136, 0.013, 0.31) * (1 - go), e = elbows[0].at, d = normalize(wrist - elbow)
         // The fist turns over on its way: the thumb is up first, and on the left at the hit.
         let thumb = V3(-0.45, 0.80, -0.30) * (1 - go) + V3(-0.95, 0.25, -0.20) * go
         func axes(_ a: V3, _ b: V3) -> simd_float3x3 { let y = normalize(b - a * dot(a, b)); return simd_float3x3(a, y, cross(a, y)) }
         let q = simd_quatf(axes(V3(d.x, d.y, -d.z), V3(thumb.x, thumb.y, -thumb.z)) * axes(normalize(-e), V3(0, 1, 0)).transpose)
-        return (elbow + d * simd_length(e), q, at(0) + move - V3(0, 0.05, 0.04))
+        return (elbow + d * simd_length(e), q, V3(0.14, -0.36, 0.06) + V3(0, 0.04, 0.10) * go)
     }
 
     /// Where the hand and the tool are in the world, for a view.
@@ -64,8 +66,8 @@ struct Hands {
         if shown == .hands {
             if clock < length {
                 // After the hit: a miss comes back slowly, and something hard throws the fist back.
-                let after = max(0, clock - b.hit), t = clock < b.hit ? clock - b.hit : end == .miss ? after * (b.all - b.hit) / (length - b.hit) : end == .bounce ? min(after * 1.7, after + 0.06) : max(0, after - 0.03)
-                let p = Self.punch(t), much = smooth(-b.hit, -b.hit + 0.10, t) * smooth(b.all - b.hit - 0.03, 0.12, t)
+                let after = max(0, clock - b.hit), t = clock < b.hit ? (clock - b.hit) * 0.75 : end == .miss ? after * (b.all - b.hit) / (length - b.hit) : end == .bounce ? min(after * 1.7, after + 0.06) : max(0, after - 0.03)
+                let p = Self.punch(t), much = smooth(-b.hit * 0.75, -b.hit * 0.75 + 0.09, t) * smooth(b.all - b.hit - 0.03, 0.12, t)
                 at += (p.at - at) * much; q = simd_slerp(q, p.turn, much); s += (p.shoulder - s) * much
                 if end == .miss { let far = smooth(0, 0.13, after) * smooth(length - b.hit, 0.15, after); at += V3(-0.10, -0.05, 0.05) * far; s += V3(-0.05, -0.02, 0.05) * far; q = simd_quatf(angle: 0.22 * far, axis: V3(0, 1, 0)) * q }
                 if end == .bounce { let shock = expf(-after * 13) * sinf(after * 95); q = q * simd_quatf(angle: 0.08 * shock, axis: V3(0, 0, 1)); at.x += 0.006 * shock }
@@ -93,8 +95,8 @@ struct Hands {
         func m(_ o: V3) -> M4 { M4(SIMD4(turn.columns.0, 0), SIMD4(turn.columns.1, 0), SIMD4(turn.columns.2, 0), SIMD4(p - turn * o, 1)) }
         // The forearm is stiff with the hand. The upper arm turns at the elbow, towards the shoulder.
         let e = Self.elbows[shown == .hands ? 0 : 1], S = c.eye + R * s.x + U * s.y + F * s.z, E = p + turn * e.at
-        // It is made shorter, so that it ends at the shoulder and never shows its end.
-        let short = min(1, simd_length(S - E) / e.long) - 1, along = simd_float3x3(columns: (e.up * e.up.x, e.up * e.up.y, e.up * e.up.z))
+        // Its length changes, so that it ends at the shoulder and never shows its end.
+        let short = simd_length(S - E) / e.long - 1, along = simd_float3x3(columns: (e.up * e.up.x, e.up * e.up.y, e.up * e.up.z))
         let bent = simd_float3x3(simd_quatf(from: normalize(turn * e.up), to: normalize(S - E))) * turn * (matrix_identity_float3x3 + along * short)
         let arm = shown == .hands ? M4(SIMD4(bent.columns.0, 0), SIMD4(bent.columns.1, 0), SIMD4(bent.columns.2, 0), SIMD4(E - bent * (Self.rest + e.at), 1)) : m(Self.rest)
         let now = (hand: m(Self.rest), tool: m(.zero), arm: arm), was = last ?? now; last = now
