@@ -13,6 +13,10 @@ struct Hands {
     /// How a swing ends: it bites into wood, bounces off something hard, or meets nothing at all.
     enum End { case bite, bounce, miss }
     var end = End.bite
+    /// How far ahead the first thing is that the fist can touch, in metres from the eyes
+    var room: Float = 9
+    /// True while a blow is on its way.
+    var reaching: Bool { clock < Self.beat[shown]!.hit }
     /// True in the one frame where the hand starts to move forward.
     private(set) var swings = false
     var length: Float { Self.beat[shown]!.all + (end == .miss && shown == .axe ? 0.26 : end == .bounce ? 0.06 : 0) }
@@ -68,6 +72,9 @@ struct Hands {
                 let after = max(0, clock - b.hit), t = clock < b.hit ? clock - b.hit : end == .bounce ? min(after * 1.7, after + 0.06) : after
                 let p = Self.punch(t), much = smooth(-b.hit, -b.hit + 0.09, t) * smooth(b.all - b.hit - 0.03, 0.12, t)
                 at += (p.at - at) * much; q = simd_slerp(q, p.turn, much); s += (p.shoulder - s) * much
+                // The fist stops at the surface of what is in front, and not behind it.
+                let full = Self.punch(0).at, stop = max(0.30, room - 0.05)
+                if full.z > stop { let less = full * (stop / full.z - 1) * smooth(-0.13, 0, t) * smooth(0.32, 0.08, t); at += less; s += less }
                 if end == .bounce { let shock = expf(-after * 13) * sinf(after * 95); q = q * simd_quatf(angle: 0.08 * shock, axis: V3(0, 0, 1)); at.x += 0.006 * shock }
             }
         }

@@ -49,6 +49,13 @@ final class Woods {
         } } }
         return best
     }
+    /// How far a fist can go before it touches something, in metres from the eyes: a tree, something hard, or a person.
+    func room(_ c: Camera, people: [V2]) -> Float {
+        let p = V2(c.eye.x, c.eye.z), look = V2(sinf(c.yaw), -cosf(c.yaw)), flat = max(0.3, cosf(c.pitch)); var far = hard(c)?.away ?? 9
+        if let t = tree(c) { far = min(far, (length(t.at - p) - t.radius) / flat) }
+        for o in people { let d = o - p, ahead = dot(d, look), off = abs(d.x * look.y - d.y * look.x); if ahead > 0 && off < 0.28 { far = min(far, (ahead - 0.12) / flat) } }
+        return far
+    }
     func nearestTree(to p: V2, tall: ClosedRange<Float>) -> Tree? { stems.values.map(\.tree).filter { tall.contains($0.height) }.min { length($0.at - p) < length($1.at - p) } }
     /// The log in front of you, if it is near enough to pick up.
     func item(_ c: Camera) -> Int? {

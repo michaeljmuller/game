@@ -177,6 +177,12 @@ func peoplePortraits(_ r: WalkRenderer) {
     shot("pocket", 900, 900, of: p, angle: 0.9, far: 1.6, from: 1.0, at: 0.70, side: 0.1, fov: 20); shot("calves", 900, 900, of: p, angle: 2.5, far: 1.8, from: 0.6, at: 0.32, fov: 22)
     shot("lap", 900, 900, of: p, angle: 0, far: 2.2, from: 1.0, at: 0.78, fov: 20); shot("lap-side", 900, 900, of: p, angle: 0.6, far: 2.2, from: 1.0, at: 0.78, fov: 20); shot("shins", 900, 900, of: p, angle: 1.4, far: 1.8, from: 0.6, at: 0.32, fov: 22)
     shot("seat", 900, 900, of: p, angle: 3.14, far: 2.2, from: 1.0, at: 0.78, fov: 20); shot("seat-side", 900, 900, of: p, angle: 2.2, far: 2.2, from: 1.0, at: 0.78, fov: 20)
+    // A punch at his face, from as near as the player can stand
+    if only.contains("punch") { for (n, stops) in [false, true].enumerated() {
+        let g = r.ground(p.pos), F = Person.front(p.yaw), e = V2(p.pos.x + F.x * 0.58, p.pos.y + F.y * 0.58), c = Camera(eye: V3(e.x, g + 1.7, e.y), yaw: atan2f(-F.x, F.y), pitch: -0.02); var h = Hands()
+        for _ in 0..<60 { _ = h.update(1 / 60) }; if stops { h.room = Woods(r, beachWorld(groundMeshes: false)).room(c, people: r.people.map(\.pos)); print("  room \(h.room) m") }
+        h.start(); while !h.update(1 / 240) {}; let t = r.target(1600, 1000); r.resize(1600, 1000, scale: 1); r.cut(); for k in 0..<20 { for a in r.people { a.update(1 / 60, player: c.eye) }; r.held = h.place(c, 0); r.draw(c, time: 20 + Float(k) / 60, into: t) }; r.held = nil; r.save(t, out.appendingPathComponent("person-punch\(n).png"))
+    } }
     let q = r.people[0]; for k in 0..<6 { shot("step\(k)", 600, 1100, of: q, angle: 1.5, far: 4.5, from: 1.2, at: 0.95, fov: 28, move: true) }
     for k in 0..<2 { shot("seat-walk\(k)", 900, 900, of: q, angle: 2.8, far: 2.4, from: 1.0, at: 0.78, fov: 20, move: true) }
     if only.isEmpty || only.contains(where: { $0.hasPrefix("turn") }) { let n = q.turned; for _ in 0..<7200 where q.turned == n { for a in r.people { a.update(1 / 60, player: away) } }; for k in 0..<10 { shot("turn\(k)", 500, 900, of: q, angle: 1.5 - q.yaw, far: 5, from: 1.4, at: 0.9, fov: 26, move: true) } }

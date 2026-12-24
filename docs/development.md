@@ -172,6 +172,7 @@ decides how rough each place is. The Unevenness slider multiplies that.
   `assets/motion/cmu/punches` and writes `Figure/PunchCurve.swift`. The player's arm follows
   that curve, in `punch` in `Walk/Hands.swift`. The movement is not changed. Only the place of
   the whole arm is, so that the fist lands near the middle of the view.
+  When something is close, the fist stops at its surface. `walk people punch` shows it.
 
 The heels of recorded people are an estimate, because the recordings contain only the ankle,
 the ball of the foot and the toes.
