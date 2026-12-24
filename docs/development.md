@@ -175,6 +175,26 @@ The figures use the same code as the game, `Walk/Person.swift`, so nothing has t
 averaged curves are. To add a recording of a walk in a straight line, put its BVH file in
 `assets/motion/cmu/other`, and record it in third-party.md:
 
+## The hand window
+
+To change how the player's hand holds things, run this in the folder `concepts`:
+
+    swift run -c release concepts hand
+
+The window shows a hand on the beach, drawn by the renderer of the game. There is one pose
+for the fist and one for the axe. Each joint has a slider. Drag to turn the hand, and scroll
+to zoom. "At rest" and "Hit" show it through the eyes of the player. Save writes both poses
+to `concepts/hand.json`.
+
+`hand shots` saves pictures of both poses from all sides. Add `fist` or `grip` for only one.
+
+The game does not use this hand yet. It still draws the one in `Walk/Hands.swift`.
+
+- `Hand/HandModel.swift` bends the arm in `assets/models/makehuman` and smooths it.
+- `Hand/HandMode.swift` places the hand and saves the pictures.
+- `Hand/HandWindow.swift` makes the window and the sliders.
+
+
     curl -LO https://raw.githubusercontent.com/meshula/cmu-mocap/HEAD/data/104/104_19.bvh
 
 ## Find out why a frame was slow

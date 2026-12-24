@@ -39,6 +39,12 @@ Day and night:
 - A moving sun takes about 9% more drawing time, because more shadows are drawn.
 - Fireflies and glowing mushrooms, which design.md describes, are not built yet.
 
+The hand of the player:
+
+- Use the hand from the hand window in the game, when Mike likes it. The arm and `hand.json`
+  must then be part of the program, because the game must run without the project folder.
+- The man on the beach can get the same hands.
+
 Smaller things:
 
 - Birds must take off when a tree falls.

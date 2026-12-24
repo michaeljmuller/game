@@ -1,0 +1,56 @@
+{
+  "fist": {
+    "bends": {
+      "1 across": 34,
+      "1 lean": 2,
+      "1 middle": 26,
+      "1 side": -14,
+      "1 tip": 48,
+      "1 turn": 2,
+      "2 knuckle": 66,
+      "2 middle": 98,
+      "2 side": -6,
+      "2 tip": 62,
+      "3 knuckle": 67,
+      "3 middle": 100,
+      "3 tip": 62,
+      "4 knuckle": 68,
+      "4 middle": 98,
+      "4 side": 1,
+      "4 tip": 60,
+      "5 knuckle": 64,
+      "5 middle": 94,
+      "5 side": 3,
+      "5 tip": 58,
+      "cup": 5
+    }
+  },
+  "grip": {
+    "bends": {
+      "1 across": 19,
+      "1 lean": 1,
+      "1 middle": 20,
+      "1 tip": 24,
+      "1 turn": -9,
+      "2 knuckle": 38,
+      "2 middle": 54,
+      "2 side": -8,
+      "2 tip": 29,
+      "3 knuckle": 52,
+      "3 middle": 55,
+      "3 side": 1,
+      "3 tip": 42,
+      "4 knuckle": 54,
+      "4 middle": 44,
+      "4 side": 1,
+      "4 tip": 40,
+      "5 knuckle": 42,
+      "5 middle": 36,
+      "5 tip": 25,
+      "away": 10,
+      "cup": -2,
+      "forward": 28,
+      "slant": 17
+    }
+  }
+}

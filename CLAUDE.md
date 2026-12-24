@@ -41,6 +41,8 @@ Walking on the beach, in real time
   walk bench is wrong while the game is open. Use --scratch-path to build elsewhere.
 - cd concepts && swift run -c release concepts figure opens stick figures with sliders, to change
   how the man walks next to a recorded person.
+- cd concepts && swift run -c release concepts hand opens a hand with sliders for its poses.
+  hand.json is what Mike saved there, like gait.json. Do not overwrite it.
 - walk here redraws the last view, to see what the player is looking at.
 
 Documents

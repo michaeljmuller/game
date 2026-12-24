@@ -289,13 +289,20 @@ final class WalkRenderer {
         let m = Hands.axe(); axeV = dev.makeBuffer(bytes: m.v, length: m.v.count * MemoryLayout<Vertex>.stride)!; axeI = dev.makeBuffer(bytes: m.i, length: m.i.count * 4)!; axeCount = m.i.count
         bitBufs = (0..<3).map { _ in dev.makeBuffer(length: Self.maxBits * MemoryLayout<Bit>.stride)! }
     }
+    /// Replaces the hand with another shape. `oldHand` shows the usual one again. Only the hand window uses this.
+    func setHand(_ s: PersonShape.Shape, axe: Bool) {
+        let v = s.v.map(PersonVertex.init); newHand[axe ? 1 : 0] = (dev.makeBuffer(bytes: v, length: v.count * MemoryLayout<PersonVertex>.stride)!, dev.makeBuffer(bytes: s.i, length: s.i.count * 4)!, s.i.count)
+    }
+    var oldHand = false
+    private var newHand: [(v: MTLBuffer, i: MTLBuffer, count: Int)?] = [nil, nil]
     private func drawHeld(_ e: MTLRenderCommandEncoder) {
         if let h = held {
             // Nearest part of the depth range, so that leaves and trunks never cut through the hand
             e.setViewport(MTLViewport(originX: 0, originY: 0, width: Double(w), height: Double(self.h), znear: 0.7, zfar: 1)); defer { e.setViewport(MTLViewport(originX: 0, originY: 0, width: Double(w), height: Double(self.h), znear: 0, zfar: 1)) }
             let p = (personBufs[frameNo % 3].contents() + 15 * Self.personStride).assumingMemoryBound(to: M4.self), n = Bone.allCases.count; for b in 0..<n { p[b] = h.hand; p[b + n] = prevPlain == nil ? h.hand : h.oldHand }; p[n * 2] = M4(0)
             let m = personMesh[h.axe ? 4 : 3]; e.setRenderPipelineState(render["person"]!); e.setVertexBuffer(personV, offset: 0, index: 1); e.setVertexBuffer(personBufs[frameNo % 3], offset: 15 * Self.personStride, index: 2)
-            e.drawIndexedPrimitives(type: .triangle, indexCount: m.count, indexType: .uint32, indexBuffer: personI, indexBufferOffset: m.start * 4, instanceCount: 1, baseVertex: m.base, baseInstance: 0)
+            if let k = newHand[h.axe ? 1 : 0], !oldHand { e.setVertexBuffer(k.v, offset: 0, index: 1); e.drawIndexedPrimitives(type: .triangle, indexCount: k.count, indexType: .uint32, indexBuffer: k.i, indexBufferOffset: 0) }
+            else { e.drawIndexedPrimitives(type: .triangle, indexCount: m.count, indexType: .uint32, indexBuffer: personI, indexBufferOffset: m.start * 4, instanceCount: 1, baseVertex: m.base, baseInstance: 0) }
             if h.axe { var t = [h.tool, prevPlain == nil ? h.tool : h.oldTool]; e.setRenderPipelineState(render["held"]!); e.setVertexBuffer(axeV, offset: 0, index: 1); e.setVertexBytes(&t, length: 128, index: 2); e.drawIndexedPrimitives(type: .triangle, indexCount: axeCount, indexType: .uint32, indexBuffer: axeI, indexBufferOffset: 0) }
         }
         let n = min(bits.count, Self.maxBits); if n == 0 { return }
@@ -483,7 +490,10 @@ final class WalkRenderer {
     }()
     /// Someone who stands near the start. Only the checks and test pictures use this person, not the game.
     func addModel() { let home = V2(1.6, -5.5); people.append(Person(.stand, at: home, yaw: atan2f(home.y, -home.x), seed: 8, ground: { [unowned self] in self.ground($0) })) }
-    private struct PersonVertex { var p, n: MTLPackedFloat3; var aux: Float; var bones: SIMD4<UInt8> }
+    private struct PersonVertex {
+        var p, n: MTLPackedFloat3; var aux: Float; var bones: SIMD4<UInt8>
+        init(_ v: PersonShape.Vert) { p = MTLPackedFloat3Make(v.p.x, v.p.y, v.p.z); n = MTLPackedFloat3Make(v.n.x, v.n.y, v.n.z); aux = v.aux; bones = SIMD4(v.bones.0, v.bones.1, UInt8(v.weight * 255), UInt8(v.open * 255)) }
+    }
     private var personMesh: [(start: Int, count: Int, base: Int)] = [], personV: MTLBuffer!, personI: MTLBuffer!, personBufs: [MTLBuffer] = []
     private static let personStride = (Bone.allCases.count * 2 + 1) * 64
     private var personShapes = [PersonShape.Shape](repeating: .init(), count: 3); private let personWork = DispatchGroup()
@@ -493,7 +503,7 @@ final class WalkRenderer {
         var shapes = [PersonShape.Shape](repeating: .init(), count: 3)
         personWork.wait(); shapes = personShapes + [Hands.fist(closed: true), Hands.fist(closed: false)]; personShapes = []
         var v: [PersonVertex] = [], i: [UInt32] = []
-        for s in shapes { personMesh.append((i.count, s.i.count, v.count)); i += s.i; v += s.v.map { PersonVertex(p: MTLPackedFloat3Make($0.p.x, $0.p.y, $0.p.z), n: MTLPackedFloat3Make($0.n.x, $0.n.y, $0.n.z), aux: $0.aux, bones: SIMD4($0.bones.0, $0.bones.1, UInt8($0.weight * 255), UInt8($0.open * 255))) } }
+        for s in shapes { personMesh.append((i.count, s.i.count, v.count)); i += s.i; v += s.v.map(PersonVertex.init) }
         personV = dev.makeBuffer(bytes: v, length: v.count * MemoryLayout<PersonVertex>.stride)!; personI = dev.makeBuffer(bytes: i, length: i.count * 4)!; personBufs = (0..<3).map { _ in dev.makeBuffer(length: 16 * Self.personStride)! }
         if args.first == "walk" { print("  a person of \(shapes.prefix(3).map { $0.i.count / 3000 }) thousand triangles") }
     }
