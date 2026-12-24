@@ -21,6 +21,13 @@ Food, requested by Mike and not placed in the order yet:
   region has its own food, and that simple food grows near every place.
 - Food needs hunger to be useful. Hunger is described in design.md and is not built yet.
 
+Tools that Mike wants in the future, not placed in the order yet:
+
+- A bow with arrows.
+- A fishing pole.
+- Each one needs its own poses in the hand window. The bow also needs a left hand, and
+  only the right arm exists now.
+
 An idea for the first axe, not decided: vines tie a piece of the smashed plane to a branch.
 Mike wants to decide questions of game design like this one later.
 
