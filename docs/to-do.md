@@ -44,11 +44,21 @@ Day and night:
   `drift` in `WalkRenderer.swift`.
 - Moving clouds take about 1.5 ms of drawing time for each frame.
 - A moving sun takes about 9% more drawing time, because more shadows are drawn.
+- The two moons are far apart, so they are rarely in view together. The path of the small
+  moon can move closer to the large one, if Mike wants it.
+- Mike asked about the moon illusion, which makes a low moon look larger. The suggestion is
+  to draw the moon and the sun about 1.5 times larger near the horizon, and to show Mike
+  still pictures first. Mike said not to build it yet.
 - Fireflies and glowing mushrooms, which design.md describes, are not built yet.
 
 The hand of the player:
 
 - With the axe at rest, the hand is below the view, so that only the axe shows.
+  Raising the hand is offered to Mike, who has not answered yet.
+- The axe swings with a stiff arm. The punch bends the elbow, because it follows a recorded
+  punch. The axe can get an elbow too, if Mike wants it.
+- Mike has not said yet whether the recorded punch looks right in motion. It was only
+  judged from still pictures.
 - The man on the beach can get the same hands.
 
 Smaller things:
@@ -107,10 +117,13 @@ Smaller things:
 
 - The current version in a window at the full size of the Dell display.
 - Any Mac other than the M5 Max.
+- The drawing speed since the new hand and the longer day. Run `walk bench` with the game
+  closed and the Mac quiet.
+- The sounds of the tools, by ear.
+- The picture key C: saving to the Desktop and copying to the clipboard.
 
 ## Next steps in the game
 
-- Punch trees to gather wood. This is the first real gameplay.
 - Gather vines, shells and driftwood. They are already separate objects.
 - Draw the whole island from a high ridge, as the last still picture.
 
