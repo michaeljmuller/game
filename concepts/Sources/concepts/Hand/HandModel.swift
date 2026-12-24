@@ -14,14 +14,14 @@ struct HandPose: Codable, Equatable {
             s += [Setting(group: n, name: "Knuckle", key: "\(f) knuckle", low: -40, high: 90), Setting(group: n, name: "Middle joint", key: "\(f) middle", low: -20, high: 110), Setting(group: n, name: "Last joint", key: "\(f) tip", low: -20, high: 80), Setting(group: n, name: "Sideways", key: "\(f) side", low: -25, high: 25)]
         }
         return s + [Setting(group: "Hand", name: "Hollow of the palm", key: "cup", low: -10, high: 30), Setting(group: "Hand", name: "Wrist, down", key: "wrist", low: -60, high: 60), Setting(group: "Hand", name: "Wrist, sideways", key: "wrist side", low: -35, high: 35), Setting(group: "Hand", name: "Elbow", key: "elbow", low: -10, high: 90),
-                    Setting(group: "On the handle", name: "Forward", key: "forward", low: -30, high: 30), Setting(group: "On the handle", name: "Away from the palm", key: "away", low: -20, high: 30), Setting(group: "On the handle", name: "Slant", key: "slant", low: -40, high: 40)]
+                    Setting(group: "On the handle", name: "Forward", key: "forward", low: -10, high: 60), Setting(group: "On the handle", name: "Away from the palm", key: "away", low: -20, high: 30), Setting(group: "On the handle", name: "Slant", key: "slant", low: -40, high: 40)]
     }()
 }
 
 /// Both poses that the game needs. They are kept in hand.json.
 struct HandPoses: Codable, Equatable {
     var fist = HandPose(bends: ["1 across": 34, "1 lean": 2, "1 middle": 26, "1 side": -14, "1 tip": 48, "1 turn": 2, "2 knuckle": 66, "2 middle": 98, "2 side": -6, "2 tip": 62, "3 knuckle": 67, "3 middle": 100, "3 tip": 62, "4 knuckle": 68, "4 middle": 98, "4 side": 1, "4 tip": 60, "5 knuckle": 64, "5 middle": 94, "5 side": 3, "5 tip": 58, "cup": 5])
-    var grip = HandPose(bends: ["1 across": 19, "1 lean": 1, "1 middle": 20, "1 tip": 24, "1 turn": -9, "2 knuckle": 38, "2 middle": 54, "2 side": -8, "2 tip": 29, "3 knuckle": 52, "3 middle": 55, "3 side": 1, "3 tip": 42, "4 knuckle": 54, "4 middle": 44, "4 side": 1, "4 tip": 40, "5 knuckle": 42, "5 middle": 36, "5 tip": 25, "away": 10, "cup": -2, "forward": 28, "slant": 17])
+    var grip = HandPose(bends: ["1 across": 13.1, "1 lean": -2.4, "1 middle": 31.2, "1 side": 3.7, "1 tip": 32.1, "1 turn": -3.2, "2 knuckle": 61.6, "2 middle": 42.5, "2 side": -3.4, "2 tip": 31.3, "3 knuckle": 59.2, "3 middle": 60.9, "3 side": -0.2, "3 tip": 28.2, "4 knuckle": 56.8, "4 middle": 56.3, "4 side": -0.6, "4 tip": 21.6, "5 knuckle": 43.6, "5 middle": 52.6, "5 side": -1.6, "5 tip": 14.4, "away": 7, "cup": -3.8, "forward": 36, "slant": 12.8])
     static let file = URL(fileURLWithPath: "hand.json")
     static func load() -> HandPoses { (try? Data(contentsOf: file)).flatMap { try? JSONDecoder().decode(HandPoses.self, from: $0) } ?? HandPoses() }
     func save() throws { let e = JSONEncoder(); e.outputFormatting = [.prettyPrinted, .sortedKeys]; try e.encode(self).write(to: Self.file) }
