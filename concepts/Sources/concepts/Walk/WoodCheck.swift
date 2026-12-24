@@ -102,6 +102,15 @@ func woodPortraits(_ r: WalkRenderer, _ world: BeachWorld) {
     // The hand up close, against the open beach
     let open = Camera(eye: V3(0, r.ground(V2(0, 6)) + 1.7, 6), yaw: 3.1, pitch: 0)
     for tool in [Tool.hands, .axe] { hands = Hands(); hands.tool = tool; for _ in 0..<60 { _ = hands.update(dt) }; shot("close-\(tool)", open, hand: true, 2400, 1600); hands.start(); while !hands.update(dt) {}; shot("closehit-\(tool)", open, hand: true, 2400, 1600) }
+    // The hand by itself, from six sides
+    for axe in [false, true] { for (k, (a, b)) in [(0.0, 0.0), (4.2, 0.5), (3.14, 0.0), (-1.57, 0.0), (0.6, 0.9), (2.6, 0.7)].enumerated() as EnumeratedSequence<[(Double, Double)]> {
+        let name = "turn\(axe ? "axe" : "fist")\(k)"; if !only.contains(name) { continue }; var v = open; v.fov = 34; v.pitch = -0.35
+        let F = V3(sinf(v.yaw) * cosf(v.pitch), sinf(v.pitch), -cosf(v.yaw) * cosf(v.pitch)), R = V3(cosf(v.yaw), 0, sinf(v.yaw)), U = cross(R, F)
+        // Turned about the fingers first, then tipped towards the viewer
+        let spin = simd_float3x3(simd_quatf(angle: Float(b), axis: V3(1, 0, 0)) * simd_quatf(angle: Float(a), axis: V3(0, 1, 0))), turn = simd_float3x3(R, U, -F) * spin, p = v.eye + F * 0.36
+        func m(_ o: V3) -> M4 { M4(SIMD4(turn.columns.0, 0), SIMD4(turn.columns.1, 0), SIMD4(turn.columns.2, 0), SIMD4(p - turn * o, 1)) }
+        let h = m(Hands.rest), t = m(.zero), q = r.target(700, 700); r.resize(700, 700, scale: 1); r.cut(); for _ in 0..<14 { r.held = WalkRenderer.Held(hand: h, oldHand: h, tool: t, oldTool: t, axe: axe); r.draw(v, time: T, into: q) }; r.held = nil; r.save(q, out.appendingPathComponent("wood-\(name).png"))
+    } }
     // A bounce off the plane and a miss, in small steps
     let plane = world.place.filter { world.groups["plane"]!.contains($0.mesh) }.compactMap { at($0, woods, r, want: .metal) }.first ?? c, air = Camera(eye: V3(0, r.ground(V2(0, 6)) + 1.7, 6), yaw: 3.1, pitch: 0)
     for (name, tool, v) in [("bounce", Tool.axe, plane), ("miss", .axe, air), ("punchmiss", .hands, air)] {

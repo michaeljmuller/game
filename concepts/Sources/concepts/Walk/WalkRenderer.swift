@@ -481,7 +481,7 @@ final class WalkRenderer {
     private func startPeople() { for k in 0..<3 { DispatchQueue.global(qos: .userInitiated).async(group: personWork) { [self] in let s = PersonShape.make(rough: [1, 2.2, 4][k]); objc_sync_enter(self); personShapes[k] = s; objc_sync_exit(self) } } }
     private func loadPeople() {
         var shapes = [PersonShape.Shape](repeating: .init(), count: 3)
-        personWork.wait(); shapes = personShapes + [Hands.fist(clenched: true), Hands.fist(clenched: false)]; personShapes = []
+        personWork.wait(); shapes = personShapes + [Hands.fist(closed: true), Hands.fist(closed: false)]; personShapes = []
         var v: [PersonVertex] = [], i: [UInt32] = []
         for s in shapes { personMesh.append((i.count, s.i.count, v.count)); i += s.i; v += s.v.map { PersonVertex(p: MTLPackedFloat3Make($0.p.x, $0.p.y, $0.p.z), n: MTLPackedFloat3Make($0.n.x, $0.n.y, $0.n.z), aux: $0.aux, bones: SIMD4($0.bones.0, $0.bones.1, UInt8($0.weight * 255), UInt8($0.open * 255))) } }
         personV = dev.makeBuffer(bytes: v, length: v.count * MemoryLayout<PersonVertex>.stride)!; personI = dev.makeBuffer(bytes: i, length: i.count * 4)!; personBufs = (0..<3).map { _ in dev.makeBuffer(length: 16 * Self.personStride)! }
